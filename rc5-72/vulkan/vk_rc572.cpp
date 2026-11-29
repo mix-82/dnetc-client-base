@@ -26,7 +26,7 @@
 // Words in the output buffer. Must match OUT_WORDS in the shaders.
 #define OUT_WORDS 64
 
-#define VK_LOCAL_SIZE_DEFAULT 64
+#define VK_LOCAL_SIZE_DEFAULT 256
 
 // Target time of one kernel run in milliseconds: grow below, shrink above.
 #define KERNEL_MS_LOW  8.
