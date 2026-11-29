@@ -45,6 +45,13 @@
     Software Vulkan devices that run on the CPU, such as Mesa's llvmpipe,
     are not used.
 
+    If two Vulkan drivers are installed for one GPU (for example Mesa RADV
+    and AMDVLK for a Radeon card, or MoltenVK and KosmicKrisp on a Mac),
+    Vulkan lists that GPU twice. The client uses it once, through the driver
+    that is listed first, and says so when it starts. To use the other
+    driver, hide the first one from the Vulkan loader, for example with the
+    loader's VK_LOADER_DRIVERS_DISABLE environment variable.
+
 
  3.0  Troubleshooting and known issues ------------------------------
 

@@ -48,6 +48,13 @@ typedef struct
   char              deviceName[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
   char              driverName[VK_MAX_DRIVER_NAME_SIZE];
   char              driverInfo[VK_MAX_DRIVER_INFO_SIZE];
+  bool              hasPciAddress;   // the driver has VK_EXT_pci_bus_info
+  u32               pciDomain;
+  u32               pciBus;
+  u32               pciDevice;
+  u32               pciFunction;
+  bool              hasLUID;         // deviceLUID is valid (Windows)
+  unsigned char     deviceLUID[VK_LUID_SIZE];
   u32               maxGroupCount[3];     // maxComputeWorkGroupCount
   u32               maxGroupSize[3];      // maxComputeWorkGroupSize
   u32               maxGroupInvocations;  // maxComputeWorkGroupInvocations
@@ -79,6 +86,14 @@ typedef struct
 } vk_context_t;
 
 vk_context_t *vk_get_context(int device);
+
+// Device list (vk_setup.cpp). Only vk_setup.cpp uses these; they are declared
+// here so that they can be tested without a device.
+// VKSameGpu() tells whether two entries are one GPU, listed by two drivers.
+// VKAddDevice() puts a described device into list[0..count-1], unless the
+// list has that GPU already, and returns the new count.
+bool VKSameGpu(const vk_context_t *a, const vk_context_t *b);
+int  VKAddDevice(vk_context_t *list, int count, const vk_context_t *cont);
 
 // Logical device, queue, command buffer and fence for one device (vk_setup.cpp).
 bool VKCreateDevice(vk_context_t *cont);
