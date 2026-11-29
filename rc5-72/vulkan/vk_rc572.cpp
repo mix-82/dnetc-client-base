@@ -6,9 +6,9 @@
  * Vulkan compute client: RC5-72 cores.
  *
  * Port of rc5-72/opencl/ocl_ref.cpp. Everything except the shader is shared
- * by all cores: a core is one entry in the table below. The 1-pipe core also
- * runs this way, so it reads its results after every kernel run, which
- * ocl_1pipe.cpp does not.
+ * by all cores: a core is one entry in the table below. The 1-, 2- and
+ * 4-pipe cores also run this way, so they read their results after every
+ * kernel run, which ocl_1pipe.cpp does not.
 */
 
 #include <stdio.h>
@@ -20,13 +20,18 @@
 
 #include "rc5-ref.cpp"
 #include "rc5-1pipe.cpp"
+#include "rc5-2pipe.cpp"
+#include "rc5-4pipe.cpp"
 
-// Words in the constants buffer (the shaders use the first 12).
+// Words in the constants buffer (the shaders use the first 13).
 #define CONST_WORDS 16
 // Words in the output buffer. Must match OUT_WORDS in the shaders.
 #define OUT_WORDS 64
 
 #define VK_LOCAL_SIZE_DEFAULT 256
+
+// Most keys in one kernel run. A result is a key number in 31 bits.
+#define VK_MAX_RUN_KEYS 0x40000000u
 
 // Target time of one kernel run in milliseconds: grow below, shrink above.
 #define KERNEL_MS_LOW  8.
@@ -37,10 +42,13 @@ typedef struct
   u32         coreID;
   const u32  *spirv;
   size_t      spirvBytes;
+  u32         pipes;       // keys per work item
 } vk_core_t;
 
-static const vk_core_t core_ref = { VKCORE_REF, vk_rc5_ref_spv, sizeof(vk_rc5_ref_spv) };
-static const vk_core_t core_1pipe = { VKCORE_1PIPE, vk_rc5_1pipe_spv, sizeof(vk_rc5_1pipe_spv) };
+static const vk_core_t core_ref = { VKCORE_REF, vk_rc5_ref_spv, sizeof(vk_rc5_ref_spv), 1 };
+static const vk_core_t core_1pipe = { VKCORE_1PIPE, vk_rc5_1pipe_spv, sizeof(vk_rc5_1pipe_spv), 1 };
+static const vk_core_t core_2pipe = { VKCORE_2PIPE, vk_rc5_2pipe_spv, sizeof(vk_rc5_2pipe_spv), 2 };
+static const vk_core_t core_4pipe = { VKCORE_4PIPE, vk_rc5_4pipe_spv, sizeof(vk_rc5_4pipe_spv), 4 };
 
 static u32 localSizeWanted = 0;
 
@@ -72,11 +80,15 @@ static bool InitCore(vk_context_t *cont, const vk_core_t *core)
     return false;
 
   // Run sizes are whole work groups, so that no work item is wasted.
-  cont->runSizeMultiplier = localSize;
-  cont->maxWorkSize = (VKMaxDispatchItems(cont) / localSize) * localSize;
-  cont->runSize = (65536 / localSize) * localSize;
+  u32 groupKeys = localSize * core->pipes;
+  unsigned long long maxKeys = (unsigned long long) VKMaxDispatchItems(cont) * core->pipes;
+  if (maxKeys > VK_MAX_RUN_KEYS)
+    maxKeys = VK_MAX_RUN_KEYS;
+  cont->runSizeMultiplier = groupKeys;
+  cont->maxWorkSize = ((u32) maxKeys / groupKeys) * groupKeys;
+  cont->runSize = (65536 / groupKeys) * groupKeys;
   if (cont->runSize == 0)
-    cont->runSize = localSize;
+    cont->runSize = groupKeys;
   if (cont->runSize > cont->maxWorkSize)
     cont->runSize = cont->maxWorkSize;
 
@@ -84,15 +96,18 @@ static bool InitCore(vk_context_t *cont, const vk_core_t *core)
   return true;
 }
 
-static void FillConstantBuffer(vk_context_t *cont, const RC5_72UnitWork *rc5_72unitwork, u32 keys, u32 rowKeys)
+// The kernel numbers its keys from the first key of its first work item.
+// 'first' is the number of the unit's L0 in that count and 'last' the number
+// of the last key of the run.
+static void FillConstantBuffer(vk_context_t *cont, const RC5_72UnitWork *rc5_72unitwork, u32 first, u32 last, u32 rowItems)
 {
   u32 *constPtr = cont->constBuffer.mapped;
 
-  //key_hi,key_mid,key_lo,keys in this run
-  constPtr[0] = rc5_72unitwork->L0.hi;
+  //key_hi,key_mid,key_lo,number of the key after the last one
+  constPtr[0] = rc5_72unitwork->L0.hi - first;
   constPtr[1] = rc5_72unitwork->L0.mid;
   constPtr[2] = rc5_72unitwork->L0.lo;
-  constPtr[3] = keys;
+  constPtr[3] = last + 1;
 
   //plain_lo,plain_hi,cypher_lo,cypher_hi
   constPtr[4] = rc5_72unitwork->plain.lo;
@@ -100,32 +115,45 @@ static void FillConstantBuffer(vk_context_t *cont, const RC5_72UnitWork *rc5_72u
   constPtr[6] = rc5_72unitwork->cypher.lo;
   constPtr[7] = rc5_72unitwork->cypher.hi;
 
-  //keys in one row of the dispatch
-  constPtr[8] = rowKeys;
+  //work items in one row of the dispatch
+  constPtr[8] = rowItems;
 
-  //for the 1-pipe core: key_mid with its bytes swapped, and the first step
+  //for the pipe cores: key_mid with its bytes swapped, and the first step
   //of the key setup, which is the same for all keys of a run
   constPtr[9] = SWAP32(rc5_72unitwork->L0.mid);
   u32 l0 = ROTL(0xBF0A8B1D+rc5_72unitwork->L0.lo, 0x1d); //L0=ROTL(L0+S0,S0)=ROTL(L0+S0,0x1d)
   constPtr[10] = l0;
   constPtr[11] = ROTL3(l0+0xBF0A8B1D+0x5618cb1c);        //S1=ROTL3(Sc1+S0+L0)
+
+  //for the cores with several keys in a work item: number of the first key
+  constPtr[12] = first;
+}
+
+// Keys of the unit's work item that come before its L0. A work item of a
+// core with several pipes tests that many keys which differ only in the low
+// bits of L0.hi, so it starts at a multiple of the pipe count.
+static u32 KeysBefore(const RC5_72UnitWork *rc5_72unitwork, u32 pipes)
+{
+  return rc5_72unitwork->L0.hi % pipes;
 }
 
 // Tests 'keys' keys starting at the unit's L0 in one kernel run. If 'ms' is
 // not NULL it receives the time the run took, measured with the client's
 // clock. If the clock fails it receives 10, which is inside the target
 // range, so the run size stays as it is.
-static bool RunKeys(vk_context_t *cont, const RC5_72UnitWork *rc5_72unitwork, u32 keys, double *ms)
+static bool RunKeys(vk_context_t *cont, const RC5_72UnitWork *rc5_72unitwork, u32 keys, u32 pipes, double *ms)
 {
+  u32 first = KeysBefore(rc5_72unitwork, pipes);
+  u32 items = (first + keys + pipes - 1) / pipes;
   u32 groupsX;
   u32 groupsY;
 
-  if (!VKDispatchSize(cont, keys, &groupsX, &groupsY))
+  if (keys > VK_MAX_RUN_KEYS || !VKDispatchSize(cont, items, &groupsX, &groupsY))
   {
     Log("Internal error: cannot run %u keys in one kernel, device %d\n", keys, cont->clientDeviceNo);
     return false;
   }
-  FillConstantBuffer(cont, rc5_72unitwork, keys, groupsX * cont->localSize);
+  FillConstantBuffer(cont, rc5_72unitwork, first, first + keys - 1, groupsX * cont->localSize);
 
   struct timeval started;
   struct timeval finished;
@@ -146,10 +174,17 @@ static bool RunKeys(vk_context_t *cont, const RC5_72UnitWork *rc5_72unitwork, u3
   return true;
 }
 
+// Key number in a word of the kernel's output, counted from the unit's L0.
+// 'first' is the number the kernel gave that key.
+static u32 ResultKey(u32 word, u32 first)
+{
+  return (word & 0x7fffffff) - first;
+}
+
 // Returns 1 for a full match, 0 for none, -1 on error. *CMC is the number of
 // partial matches up to and including the full match, *iters_done the key
-// number of the last of them.
-static s32 ReadResults(vk_context_t *cont, u32 *CMC, u32 *iters_done)
+// number of the last of them, counted from the unit's L0.
+static s32 ReadResults(vk_context_t *cont, u32 first, u32 *CMC, u32 *iters_done)
 {
   u32 *outPtr = cont->outBuffer.mapped;
   u32 found;
@@ -171,14 +206,14 @@ static s32 ReadResults(vk_context_t *cont, u32 *CMC, u32 *iters_done)
     {
       if (outPtr[idx] & 0x80000000)
       {
-        fullmatchkeyidx = outPtr[idx] & 0x7fffffff;
+        fullmatchkeyidx = ResultKey(outPtr[idx], first);
         break;
       }
     }
     //second pass, calculate CMCs
     for (u32 idx = 1; idx <= found; idx++)
     {
-      u32 data = outPtr[idx] & 0x7fffffff;
+      u32 data = ResultKey(outPtr[idx], first);
       if (data <= fullmatchkeyidx)
       {
         (*CMC)++;
@@ -196,7 +231,7 @@ static s32 ReadResults(vk_context_t *cont, u32 *CMC, u32 *iters_done)
 }
 
 //Internal test function to make sure core is working properly in user environment
-static bool selftest(vk_context_t *cont)
+static bool selftest(vk_context_t *cont, u32 pipes)
 {
   RC5_72UnitWork tmp_unit;
   u32 CMC, iters_done;
@@ -214,9 +249,9 @@ static bool selftest(vk_context_t *cont)
   tmp_unit.cypher.lo = 0x12345678;
   tmp_unit.cypher.hi = 0x9abcdef0;
 
-  if (!RunKeys(cont, &tmp_unit, 1, NULL))
+  if (!RunKeys(cont, &tmp_unit, 1, pipes, NULL))
     return false;
-  read_res = ReadResults(cont, &CMC, &iters_done);
+  read_res = ReadResults(cont, KeysBefore(&tmp_unit, pipes), &CMC, &iters_done);
   if ((read_res < 0) || (CMC > 0) || (read_res > 0))
     return false;
 
@@ -229,9 +264,9 @@ static bool selftest(vk_context_t *cont)
   tmp_unit.cypher.lo = 0xbefcafe7;
   tmp_unit.cypher.hi = 0xa6ec745f;
 
-  if (!RunKeys(cont, &tmp_unit, 1, NULL))
+  if (!RunKeys(cont, &tmp_unit, 1, pipes, NULL))
     return false;
-  read_res = ReadResults(cont, &CMC, &iters_done);
+  read_res = ReadResults(cont, KeysBefore(&tmp_unit, pipes), &CMC, &iters_done);
   if ((read_res < 0) || (CMC != 1) || (read_res > 0))
     return false;
 
@@ -244,9 +279,9 @@ static bool selftest(vk_context_t *cont)
   tmp_unit.cypher.lo = 0x4da0ae1c;
   tmp_unit.cypher.hi = 0xd1c60cfb;
 
-  if (!RunKeys(cont, &tmp_unit, 1, NULL))
+  if (!RunKeys(cont, &tmp_unit, 1, pipes, NULL))
     return false;
-  read_res = ReadResults(cont, &CMC, &iters_done);
+  read_res = ReadResults(cont, KeysBefore(&tmp_unit, pipes), &CMC, &iters_done);
   if ((read_res <= 0) || (CMC != 1))
     return false;
 
@@ -277,7 +312,7 @@ static s32 rc5_72_unit_func_vk(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, 
 
   if (!cont->sanityChecked)
   {
-    if (!selftest(cont))
+    if (!selftest(cont, core->pipes))
     {
       Log("Sanity checks failed - Vulkan system is not functional! Device: %d\n", cont->clientDeviceNo);
       RaiseExitRequestTrigger();
@@ -300,10 +335,17 @@ static s32 rc5_72_unit_func_vk(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, 
       rest0 = cont->runSize;
     else
       rest0 = kiter;
+
+    // The client starts at a multiple of the pipe count. If a caller does
+    // not, a short run goes up to the next one, so that the full runs fit
+    // into whole work items.
+    u32 first = KeysBefore(&tmp_unit, core->pipes);
+    if (first != 0 && rest0 > core->pipes - first)
+      rest0 = core->pipes - first;
     kiter -= rest0;
 
     double d;
-    if (!RunKeys(cont, &tmp_unit, rest0, &d))
+    if (!RunKeys(cont, &tmp_unit, rest0, core->pipes, &d))
     {
       RaiseExitRequestTrigger();
       return -1;          //err
@@ -331,7 +373,7 @@ static s32 rc5_72_unit_func_vk(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, 
 
     //Check the results
     u32 CMC, iters_done;
-    s32 read_res = ReadResults(cont, &CMC, &iters_done);
+    s32 read_res = ReadResults(cont, first, &CMC, &iters_done);
     if (read_res < 0)
     {
       RaiseExitRequestTrigger();
@@ -397,4 +439,14 @@ s32 rc5_72_unit_func_vk_ref(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, voi
 s32 rc5_72_unit_func_vk_1pipe(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *)
 {
   return rc5_72_unit_func_vk(rc5_72unitwork, iterations, &core_1pipe);
+}
+
+s32 rc5_72_unit_func_vk_2pipe(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *)
+{
+  return rc5_72_unit_func_vk(rc5_72unitwork, iterations, &core_2pipe);
+}
+
+s32 rc5_72_unit_func_vk_4pipe(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *)
+{
+  return rc5_72_unit_func_vk(rc5_72unitwork, iterations, &core_4pipe);
 }

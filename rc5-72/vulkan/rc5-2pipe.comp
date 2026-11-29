@@ -1,0 +1,244 @@
+/*
+* Copyright distributed.net 2012-2026 - All Rights Reserved
+* For use in distributed.net projects only.
+* Any other distribution or use of this source violates copyright.
+*
+* Vulkan port of rc5-72/opencl/rc5-2pipe.cl. Two keys per work item.
+* Compile with "sh tools/build_shader.sh rc5-2pipe", which also writes rc5-2pipe.cpp.
+*
+* Only the standard path of the OpenCL kernel is ported. Its device specific
+* rotates and byte swaps have no counterpart in GLSL, and its shortened
+* round 1 is left out with them.
+*/
+#version 450
+
+// Work-group size. The host sets constant_id 0 when it builds the pipeline;
+// 64 is only the default.
+layout(local_size_x = 64) in;
+layout(local_size_x_id = 0) in;
+
+// Number of words in the output buffer: a counter and 63 results.
+#define OUT_WORDS 64
+
+// Written by the host before every run (FillConstantBuffer in vk_rc572.cpp).
+layout(std140, set = 0, binding = 0) uniform UnitWork
+{
+  uint L0hi;       // of the first key of the first work item
+  uint L0mid;      // not used here
+  uint L0lo;
+  uint keys;       // number of the key after the last key of this run
+  uint plain_lo;
+  uint plain_hi;
+  uint cypher_lo;
+  uint cypher_hi;
+  uint row_items;  // work items in one row of the dispatch
+  uint L0mid_swap; // L0mid with its bytes swapped
+  uint L0_step1;   // L[0] after the first step of the key setup
+  uint S1_step1;   // S[1] after the first step of the key setup
+  uint first;      // number of the first key of this run
+} rc5_72unitwork;
+
+layout(std430, set = 0, binding = 1) buffer OutBuf
+{
+  uint outbuf[OUT_WORDS];
+};
+
+// The rotates are functions and not macros, because a macro writes its
+// argument out twice (see rc5-1pipe.comp).
+uvec2 ROTL(uvec2 x, uvec2 s)
+{
+  return (x << (s & 31u)) | (x >> ((32u - s) & 31u));
+}
+
+uvec2 ROTL3(uvec2 x)
+{
+  return (x << 3u) | (x >> 29u);
+}
+
+uint ROTL1(uint x, uint s)
+{
+  return (x << (s & 31u)) | (x >> ((32u - s) & 31u));
+}
+
+#define SWAP(x) (((x) << 24u) | (((x) & 0x0000FF00u) << 8u) | (((x) >> 8u) & 0x0000FF00u) | ((x) >> 24u))
+
+#define P 0xB7E15163u
+#define Q 0x9E3779B9u
+
+#define ROUND1(a, b, c, d) \
+  S[a] = ROTL3(S[b] + (P + uint(a) * Q) + L[c]); \
+  t = S[a] + L[c]; \
+  L[d] = ROTL(L[d] + t, t)
+
+#define ROUND23(a, b, c, d) \
+  S[a] = ROTL3(S[a] + S[b] + L[c]); \
+  t = S[a] + L[c]; \
+  L[d] = ROTL(L[d] + t, t)
+
+#define ENCRYPT(a) \
+  A = ROTL(A ^ B, B) + S[a]; \
+  B = ROTL(B ^ A, A) + S[a + 1]
+
+// Stores key number 'key' if its first cypher word 'a' matches. The first
+// and the last work item of a run can hold keys that are not part of the
+// run; those are left out.
+void Report(uint key, uint a, uint b)
+{
+  if (a != rc5_72unitwork.cypher_lo || key < rc5_72unitwork.first || key >= rc5_72unitwork.keys)
+    return;
+
+  uint idx = atomicAdd(outbuf[0], 1u) + 1u;
+  uint val = key;
+  if (b == rc5_72unitwork.cypher_hi)
+    val |= 0x80000000u; // Full match
+  // The host sees the count in outbuf[0] and reports an overflow.
+  if (idx < uint(OUT_WORDS))
+    outbuf[idx] = val;
+}
+
+void main()
+{
+  uvec2 L[3];
+  uvec2 S[26];
+  uvec2 A, B;
+  uvec2 t;
+
+  // Number of this work item's first key within the run. The last group and
+  // the last row of a dispatch are usually not full.
+  uint id = (gl_GlobalInvocationID.y * rc5_72unitwork.row_items + gl_GlobalInvocationID.x) * 2u;
+  if (id >= rc5_72unitwork.keys)
+    return;
+
+  L[2].x = rc5_72unitwork.L0hi;
+  L[1].x = rc5_72unitwork.L0mid_swap;
+  L[0] = uvec2(rc5_72unitwork.L0_step1);
+  S[1] = uvec2(rc5_72unitwork.S1_step1);
+
+  L[2].x += id;
+  uint l1_t1 = L[1].x;
+  uint l1_t2 = l1_t1 + (L[2].x >> 8u);
+  L[2].x &= 0x000000ffu;
+  if (l1_t2 < l1_t1)
+  {
+    uint l0_t = SWAP(rc5_72unitwork.L0lo);
+    l0_t += 1u;
+    L[0] = uvec2(ROTL1(0xBF0A8B1Du + SWAP(l0_t), 0x1du));
+    S[1] = uvec2(ROTL1(L[0].x + 0xBF0A8B1Du + 0x5618cb1cu, 3u));
+  }
+  L[1].x = SWAP(l1_t2);
+
+  S[0] = uvec2(0xBF0A8B1Du);
+  t.x = S[1].x + L[0].x;
+  L[1] = uvec2(ROTL1(L[1].x + t.x, t.x));
+  // L0hi is a multiple of 2, so these do not go past 0xff.
+  L[2].y = L[2].x + 1u;
+
+  ROUND1( 2,  1, 1, 2);
+  ROUND1( 3,  2, 2, 0);
+  ROUND1( 4,  3, 0, 1);
+  ROUND1( 5,  4, 1, 2);
+  ROUND1( 6,  5, 2, 0);
+  ROUND1( 7,  6, 0, 1);
+  ROUND1( 8,  7, 1, 2);
+  ROUND1( 9,  8, 2, 0);
+  ROUND1(10,  9, 0, 1);
+  ROUND1(11, 10, 1, 2);
+  ROUND1(12, 11, 2, 0);
+  ROUND1(13, 12, 0, 1);
+  ROUND1(14, 13, 1, 2);
+  ROUND1(15, 14, 2, 0);
+  ROUND1(16, 15, 0, 1);
+  ROUND1(17, 16, 1, 2);
+  ROUND1(18, 17, 2, 0);
+  ROUND1(19, 18, 0, 1);
+  ROUND1(20, 19, 1, 2);
+  ROUND1(21, 20, 2, 0);
+  ROUND1(22, 21, 0, 1);
+  ROUND1(23, 22, 1, 2);
+  ROUND1(24, 23, 2, 0);
+  ROUND1(25, 24, 0, 1);
+
+  ROUND23(0, 25, 1, 2);
+  ROUND23(1,  0, 2, 0);
+  ROUND23(2,  1, 0, 1);
+  ROUND23(3,  2, 1, 2);
+  ROUND23(4,  3, 2, 0);
+  ROUND23(5,  4, 0, 1);
+  ROUND23(6,  5, 1, 2);
+  ROUND23(7,  6, 2, 0);
+  ROUND23(8,  7, 0, 1);
+  ROUND23(9,  8, 1, 2);
+  ROUND23(10, 9, 2, 0);
+  ROUND23(11, 10, 0, 1);
+  ROUND23(12, 11, 1, 2);
+  ROUND23(13, 12, 2, 0);
+  ROUND23(14, 13, 0, 1);
+  ROUND23(15, 14, 1, 2);
+  ROUND23(16, 15, 2, 0);
+  ROUND23(17, 16, 0, 1);
+  ROUND23(18, 17, 1, 2);
+  ROUND23(19, 18, 2, 0);
+  ROUND23(20, 19, 0, 1);
+  ROUND23(21, 20, 1, 2);
+  ROUND23(22, 21, 2, 0);
+  ROUND23(23, 22, 0, 1);
+  ROUND23(24, 23, 1, 2);
+  ROUND23(25, 24, 2, 0);
+
+  ROUND23(0, 25, 0, 1);
+  ROUND23(1,  0, 1, 2);
+  ROUND23(2,  1, 2, 0);
+  ROUND23(3,  2, 0, 1);
+  ROUND23(4,  3, 1, 2);
+  ROUND23(5,  4, 2, 0);
+  ROUND23(6,  5, 0, 1);
+  ROUND23(7,  6, 1, 2);
+  ROUND23(8,  7, 2, 0);
+  ROUND23(9,  8, 0, 1);
+  ROUND23(10, 9, 1, 2);
+  ROUND23(11, 10, 2, 0);
+  ROUND23(12, 11, 0, 1);
+  ROUND23(13, 12, 1, 2);
+  ROUND23(14, 13, 2, 0);
+  ROUND23(15, 14, 0, 1);
+  ROUND23(16, 15, 1, 2);
+  ROUND23(17, 16, 2, 0);
+  ROUND23(18, 17, 0, 1);
+  ROUND23(19, 18, 1, 2);
+  ROUND23(20, 19, 2, 0);
+  ROUND23(21, 20, 0, 1);
+  ROUND23(22, 21, 1, 2);
+  ROUND23(23, 22, 2, 0);
+
+  S[24] = ROTL3(S[24] + S[23] + L[0]);
+
+  A = rc5_72unitwork.plain_lo + S[0];
+  B = rc5_72unitwork.plain_hi + S[1];
+
+  ENCRYPT(2);
+  ENCRYPT(4);
+  ENCRYPT(6);
+  ENCRYPT(8);
+  ENCRYPT(10);
+  ENCRYPT(12);
+  ENCRYPT(14);
+  ENCRYPT(16);
+  ENCRYPT(18);
+  ENCRYPT(20);
+  ENCRYPT(22);
+
+  A = ROTL(A ^ B, B) + S[24];
+
+  // The last half round is only needed when a first word matches.
+  if (any(equal(A, uvec2(rc5_72unitwork.cypher_lo))))
+  {
+    t = S[24] + L[0];
+    L[1] = ROTL(L[1] + t, t);
+
+    S[25] = ROTL3(S[25] + S[24] + L[1]);
+    B = ROTL(B ^ A, A) + S[25];
+
+    Report(id, A.x, B.x);
+    Report(id + 1u, A.y, B.y);
+  }
+}
