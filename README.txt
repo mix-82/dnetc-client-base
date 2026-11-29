@@ -36,10 +36,13 @@ How to read the result
 ----------------------
 The table at the end lists, for the 1-, 2- and 4-pipe kernels:
 
-  current        today's kernel
-  muladd         the changed kernel, as it would go into the client
-  muladd (arg)   the same change with the 1 passed in differently   (diagnostic)
-  muladd (buf)   the same change with the 1 passed in differently   (diagnostic)
+  current            today's kernel
+  muladd             the changed kernel, as it would go into the client
+  muladd (arg)       the same change with the 1 passed in differently        (diagnostic)
+  muladd (buf)       the same change with the 1 passed in differently        (diagnostic)
+  muladd enc (arg)   the change applied to the encryption rounds only        (about 22 adds per key)
+  muladd t (arg)     the change applied to one add of the key schedule only  (about 74 adds per key)
+  mask16             2- and 4-pipe only: today's kernel with the rotate amount masked as a 16-bit value
 
 "vs current" is how much faster (+) or slower (-) a variant is than today's kernel.
 "1-pipe current again" is the same code built twice; its figure shows the noise of the measurement.
