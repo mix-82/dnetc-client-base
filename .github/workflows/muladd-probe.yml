@@ -1,0 +1,38 @@
+name: muladd-probe
+
+# One-off check that muladd_probe builds on macOS. The arm64 runners have no OpenCL device, so there
+# the program can only be built and started; the Intel runner has Apple's OpenCL CPU device, which
+# builds and runs the kernels.
+
+on:
+  push:
+    branches: [ muladd-probe-ci ]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-15, macos-26, macos-15-intel ]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: System
+      run: |
+        sw_vers
+        sysctl -n machdep.cpu.brand_string
+        cc --version
+
+    - name: Build as the README says
+      run: cc -O2 -o muladd_probe muladd_probe.c -framework OpenCL
+
+    - name: Build with warnings on
+      run: cc -O2 -Wall -Wextra -o muladd_probe_w muladd_probe.c -framework OpenCL
+
+    - name: Run as a tester would (GPU devices only)
+      run: ./muladd_probe 20 5 || echo "exit code $?"
+
+    - name: Run on any OpenCL device
+      run: PROBE_DEVICE_TYPE=all ./muladd_probe 20 5 || echo "exit code $?"
