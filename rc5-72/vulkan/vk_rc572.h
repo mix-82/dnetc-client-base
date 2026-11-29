@@ -12,6 +12,7 @@
 
 #ifdef __cplusplus
 extern "C" s32 rc5_72_unit_func_vk_ref (RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *);
+extern "C" s32 rc5_72_unit_func_vk_1pipe (RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *);
 #endif
 
 // Work-group size the cores build their shaders with. 0 selects the default.
