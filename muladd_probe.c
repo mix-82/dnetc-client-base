@@ -16,10 +16,13 @@
 //
 // For each of the 1-, 2- and 4-pipe kernels it builds these variants, with the build options the client
 // uses on an Apple GPU (-cl-std=CL1.1 -D APPLE_M=<generation>):
-//   current        the kernel as it is today
-//   muladd         two-input adds written as x * one + y, one = get_local_size(1)
-//   muladd (arg)   the same with the 1 passed as a kernel argument    (diagnostic)
-//   muladd (buf)   the same with the 1 read from the constant buffer  (diagnostic)
+//   current           the kernel as it is today
+//   muladd            two-input adds written as x * one + y, one = get_local_size(1)
+//   muladd (arg)      the same with the 1 passed as a kernel argument    (diagnostic)
+//   muladd (buf)      the same with the 1 read from the constant buffer  (diagnostic)
+//   muladd enc (arg)  multiply-adds only for the adds of the encryption rounds, 1 as in (arg)
+//   muladd t (arg)    multiply-adds only for the add t = S + L of the key schedule, 1 as in (arg)
+//   mask16            (2- and 4-pipe) today's kernel with the rotate amount masked as a 16-bit value
 // plus a second build of the 1-pipe "current" kernel, which shows the noise.
 // Every variant is checked first: the three known-answer cases of the client's self test with one work
 // item each, then one full-size launch that must find a planted key at the right position.
@@ -42,7 +45,7 @@
 #define SWAP32(x) (((((x) >> 24) | ((x) << 24)) | (((x) & 0x00ff0000) >> 8)) | (((x) & 0x0000ff00) << 8))
 #define ROTL(x, s) ((cl_uint)(((x) << ((s) & 31)) | ((x) >> ((32 - ((s) & 31)) & 31))))
 #define OUT_WORDS 64
-#define NVAR 13
+#define NVAR 21
 
 typedef struct
 {
@@ -72,19 +75,27 @@ typedef struct
 
 static variant_t v[NVAR] =
 {
-  { "1-pipe current",        "kernels/cur-1pipe.cl",   "",                  1, 0, 0, 0, 0, 0, 0, 0 },
-  { "1-pipe current again",  "kernels/cur-1pipe.cl",   "",                  1, 0, 0, 0, 0, 0, 0, 0 },
-  { "1-pipe muladd",         "kernels/apple-1pipe.cl", "",                  1, 0, 0, 0, 0, 0, 0, 0 },
-  { "1-pipe muladd (arg)",   "kernels/diag-1pipe.cl",  " -D PROBE_ONE_ARG", 1, 0, 0, 0, 0, 0, 0, 0 },
-  { "1-pipe muladd (buf)",   "kernels/diag-1pipe.cl",  " -D PROBE_ONE_BUF", 1, 0, 0, 0, 0, 0, 0, 0 },
-  { "2-pipe current",        "kernels/cur-2pipe.cl",   "",                  2, 5, 0, 0, 0, 0, 0, 0 },
-  { "2-pipe muladd",         "kernels/apple-2pipe.cl", "",                  2, 5, 0, 0, 0, 0, 0, 0 },
-  { "2-pipe muladd (arg)",   "kernels/diag-2pipe.cl",  " -D PROBE_ONE_ARG", 2, 5, 0, 0, 0, 0, 0, 0 },
-  { "2-pipe muladd (buf)",   "kernels/diag-2pipe.cl",  " -D PROBE_ONE_BUF", 2, 5, 0, 0, 0, 0, 0, 0 },
-  { "4-pipe current",        "kernels/cur-4pipe.cl",   "",                  4, 9, 0, 0, 0, 0, 0, 0 },
-  { "4-pipe muladd",         "kernels/apple-4pipe.cl", "",                  4, 9, 0, 0, 0, 0, 0, 0 },
-  { "4-pipe muladd (arg)",   "kernels/diag-4pipe.cl",  " -D PROBE_ONE_ARG", 4, 9, 0, 0, 0, 0, 0, 0 },
-  { "4-pipe muladd (buf)",   "kernels/diag-4pipe.cl",  " -D PROBE_ONE_BUF", 4, 9, 0, 0, 0, 0, 0, 0 },
+  { "1-pipe current",          "kernels/cur-1pipe.cl",   "",                                          1,  0, 0, 0, 0, 0, 0, 0 },
+  { "1-pipe current again",    "kernels/cur-1pipe.cl",   "",                                          1,  0, 0, 0, 0, 0, 0, 0 },
+  { "1-pipe muladd",           "kernels/apple-1pipe.cl", "",                                          1,  0, 0, 0, 0, 0, 0, 0 },
+  { "1-pipe muladd (arg)",     "kernels/diag-1pipe.cl",  " -D PROBE_ONE_ARG",                         1,  0, 0, 0, 0, 0, 0, 0 },
+  { "1-pipe muladd (buf)",     "kernels/diag-1pipe.cl",  " -D PROBE_ONE_BUF",                         1,  0, 0, 0, 0, 0, 0, 0 },
+  { "1-pipe muladd enc (arg)", "kernels/diag-1pipe.cl",  " -D PROBE_ONE_ARG -D PROBE_MULADD_ENC",     1,  0, 0, 0, 0, 0, 0, 0 },
+  { "1-pipe muladd t (arg)",   "kernels/diag-1pipe.cl",  " -D PROBE_ONE_ARG -D PROBE_MULADD_T",       1,  0, 0, 0, 0, 0, 0, 0 },
+  { "2-pipe current",          "kernels/cur-2pipe.cl",   "",                                          2,  7, 0, 0, 0, 0, 0, 0 },
+  { "2-pipe muladd",           "kernels/apple-2pipe.cl", "",                                          2,  7, 0, 0, 0, 0, 0, 0 },
+  { "2-pipe muladd (arg)",     "kernels/diag-2pipe.cl",  " -D PROBE_ONE_ARG",                         2,  7, 0, 0, 0, 0, 0, 0 },
+  { "2-pipe muladd (buf)",     "kernels/diag-2pipe.cl",  " -D PROBE_ONE_BUF",                         2,  7, 0, 0, 0, 0, 0, 0 },
+  { "2-pipe muladd enc (arg)", "kernels/diag-2pipe.cl",  " -D PROBE_ONE_ARG -D PROBE_MULADD_ENC",     2,  7, 0, 0, 0, 0, 0, 0 },
+  { "2-pipe muladd t (arg)",   "kernels/diag-2pipe.cl",  " -D PROBE_ONE_ARG -D PROBE_MULADD_T",       2,  7, 0, 0, 0, 0, 0, 0 },
+  { "2-pipe mask16",           "kernels/diag-2pipe.cl",  " -D PROBE_NO_MULADD -D PROBE_MASK=1",       2,  7, 0, 0, 0, 0, 0, 0 },
+  { "4-pipe current",          "kernels/cur-4pipe.cl",   "",                                          4, 14, 0, 0, 0, 0, 0, 0 },
+  { "4-pipe muladd",           "kernels/apple-4pipe.cl", "",                                          4, 14, 0, 0, 0, 0, 0, 0 },
+  { "4-pipe muladd (arg)",     "kernels/diag-4pipe.cl",  " -D PROBE_ONE_ARG",                         4, 14, 0, 0, 0, 0, 0, 0 },
+  { "4-pipe muladd (buf)",     "kernels/diag-4pipe.cl",  " -D PROBE_ONE_BUF",                         4, 14, 0, 0, 0, 0, 0, 0 },
+  { "4-pipe muladd enc (arg)", "kernels/diag-4pipe.cl",  " -D PROBE_ONE_ARG -D PROBE_MULADD_ENC",     4, 14, 0, 0, 0, 0, 0, 0 },
+  { "4-pipe muladd t (arg)",   "kernels/diag-4pipe.cl",  " -D PROBE_ONE_ARG -D PROBE_MULADD_T",       4, 14, 0, 0, 0, 0, 0, 0 },
+  { "4-pipe mask16",           "kernels/diag-4pipe.cl",  " -D PROBE_NO_MULADD -D PROBE_MASK=1",       4, 14, 0, 0, 0, 0, 0, 0 },
 };
 
 static cl_context ctx;
@@ -235,7 +246,7 @@ static int check(variant_t *x)
   r = read_out(&cmc, &it);
   if (err != CL_SUCCESS || r != 0 || cmc != 0)
   {
-    printf("  %-22s case 1 (no match) FAILED (err=%d r=%d cmc=%u)\n", x->label, err, r, cmc);
+    printf("  %-24s case 1 (no match) FAILED (err=%d r=%d cmc=%u)\n", x->label, err, r, cmc);
     return 0;
   }
   clear_out();
@@ -244,7 +255,7 @@ static int check(variant_t *x)
   r = read_out(&cmc, &it);
   if (err != CL_SUCCESS || r != 0 || cmc != 1)
   {
-    printf("  %-22s case 2 (partial match) FAILED (err=%d r=%d cmc=%u)\n", x->label, err, r, cmc);
+    printf("  %-24s case 2 (partial match) FAILED (err=%d r=%d cmc=%u)\n", x->label, err, r, cmc);
     return 0;
   }
   clear_out();
@@ -253,7 +264,7 @@ static int check(variant_t *x)
   r = read_out(&cmc, &it);
   if (err != CL_SUCCESS || r != 1 || cmc != 1 || it != 0)
   {
-    printf("  %-22s case 3 (full match) FAILED (err=%d r=%d cmc=%u iters=%u)\n", x->label, err, r, cmc, it);
+    printf("  %-24s case 3 (full match) FAILED (err=%d r=%d cmc=%u iters=%u)\n", x->label, err, r, cmc, it);
     return 0;
   }
   // full-size launch: start K keys before the full-match key, expect the match at index K
@@ -267,10 +278,10 @@ static int check(variant_t *x)
   r = read_out(&cmc, &it);
   if (err != CL_SUCCESS || r != 1 || (long long)it != K)
   {
-    printf("  %-22s full-size launch FAILED (err=%d r=%d cmc=%u found at %u, expected %lld)\n", x->label, err, r, cmc, it, K);
+    printf("  %-24s full-size launch FAILED (err=%d r=%d cmc=%u found at %u, expected %lld)\n", x->label, err, r, cmc, it, K);
     return 0;
   }
-  printf("  %-22s passed: cases 1-3, and the planted key found at %lld of %zu keys in one launch\n",
+  printf("  %-24s passed: cases 1-3, and the planted key found at %lld of %zu keys in one launch\n",
          x->label, K, items * (size_t)x->pipes);
   return 1;
 }
@@ -329,7 +340,7 @@ int main(int argc, char **argv)
     return 2;
   }
   setvbuf(stdout, NULL, _IOLBF, 0);
-  printf("muladd_probe 1 (kernels from dnetc-client-base branch opencl-nv-muladd)\n");
+  printf("muladd_probe 2 (kernels from dnetc-client-base branch opencl-nv-muladd)\n");
   struct utsname un;
   if (uname(&un) == 0)
     printf("system: %s %s %s\n", un.sysname, un.release, un.machine);
@@ -435,12 +446,12 @@ int main(int argc, char **argv)
   unit_t nomatch = { 0xcc, 0x55555555, 0xaaaaaaaa, 0x21436587, 0xa9cbed0f, 0x12345678, 0x9abcdef0 };
   for (int i = 0; i < NVAR; i++)
   {
-    char opts[128];
+    char opts[160];
     snprintf(opts, sizeof(opts), "%s%s", base_opts, v[i].extra);
     char *src = slurp(v[i].file);
     if (!src)
     {
-      printf("  %-22s cannot read %s (run from the folder that holds kernels/)\n", v[i].label, v[i].file);
+      printf("  %-24s cannot read %s (run from the folder that holds kernels/)\n", v[i].label, v[i].file);
       continue;
     }
     const char *s = src;
@@ -454,7 +465,7 @@ int main(int argc, char **argv)
       static char log[16384];
       memset(log, 0, sizeof(log));
       clGetProgramBuildInfo(v[i].prog, dev, CL_PROGRAM_BUILD_LOG, sizeof(log) - 1, log, NULL);
-      printf("  %-22s BUILD FAILED %d with \"%s\"\n%s\n", v[i].label, st, opts, log);
+      printf("  %-24s BUILD FAILED %d with \"%s\"\n%s\n", v[i].label, st, opts, log);
       continue;
     }
     char kname[64];
@@ -462,7 +473,7 @@ int main(int argc, char **argv)
     v[i].kern = clCreateKernel(v[i].prog, kname, &st);
     if (st != CL_SUCCESS)
     {
-      printf("  %-22s no kernel %s (%d)\n", v[i].label, kname, st);
+      printf("  %-24s no kernel %s (%d)\n", v[i].label, kname, st);
       continue;
     }
     set_args(&v[i]);
@@ -488,14 +499,14 @@ int main(int argc, char **argv)
     }
     if (bad)
     {
-      printf("  %-22s launch failed while sizing (%d)\n", v[i].label, err);
+      printf("  %-24s launch failed while sizing (%d)\n", v[i].label, err);
       continue;
     }
     v[i].items = items;
     v[i].rate = calloc((size_t)rounds, sizeof(double));
     v[i].rate_host = calloc((size_t)rounds, sizeof(double));
     v[i].ok = 1;
-    printf("  %-22s %s \"%s\": built in %.2f s, %zu work items (%zu keys) per launch\n",
+    printf("  %-24s %s \"%s\": built in %.2f s, %zu work items (%zu keys) per launch\n",
            v[i].label, v[i].file, opts, btime, items, items * (size_t)v[i].pipes);
   }
 
@@ -535,13 +546,13 @@ int main(int argc, char **argv)
   printf("\ntimed part took %.1f s; launches timed by the GPU's event timestamps: %ld, by the host clock: %ld\n",
          now() - started, n_event_time, n_host_time);
   printf("\nresults, Mkeys/s (median of %d rounds)\n", rounds);
-  printf("%-22s %10s %10s %10s %12s %12s\n", "variant", "median", "best", "worst", "vs current", "host clock");
+  printf("%-24s %10s %10s %10s %12s %12s\n", "variant", "median", "best", "worst", "vs current", "host clock");
   double *ratio = malloc(sizeof(double) * (size_t)rounds);
   for (int i = 0; i < NVAR; i++)
   {
     if (!v[i].ok)
     {
-      printf("%-22s %10s\n", v[i].label, "failed");
+      printf("%-24s %10s\n", v[i].label, "failed");
       continue;
     }
     double best = 0;
@@ -558,7 +569,7 @@ int main(int argc, char **argv)
     char vs[32] = "";
     if (v[v[i].base].ok && v[i].base != i)
       snprintf(vs, sizeof(vs), "%+.2f%%", (median(ratio, rounds) - 1.0) * 100.0);
-    printf("%-22s %10.2f %10.2f %10.2f %12s %12.2f\n", v[i].label, median(v[i].rate, rounds) * 1e-6, best * 1e-6,
+    printf("%-24s %10.2f %10.2f %10.2f %12s %12.2f\n", v[i].label, median(v[i].rate, rounds) * 1e-6, best * 1e-6,
            worst * 1e-6, vs, median(v[i].rate_host, rounds) * 1e-6);
   }
   free(ratio);

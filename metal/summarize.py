@@ -5,10 +5,10 @@
 import collections, glob, os, re, sys
 
 out = sys.argv[1]
-V = ['cur', 'lit', 'tpg', 'enc', 'ton', 'm1', 'm2', 'm3']
-NAMES = {'cur': 'current', 'lit': 'muladd, literal 1 (control)', 'tpg': 'muladd, all two-input adds',
-         'enc': 'muladd, encryption adds only', 'ton': 'muladd, t = S + L only',
-         'm1': 'mask: negate 32-bit, mask 16', 'm2': 'mask: negate and mask 16-bit', 'm3': 'mask: mask 8-bit'}
+V = ['cur', 'lit', 'tpg', 'arg', 'enc', 'ton', 'm1']
+NAMES = {'cur': 'current', 'lit': 'muladd, literal 1 (control)', 'tpg': 'muladd, all adds, group size',
+         'arg': 'muladd, all adds, own buffer', 'enc': 'muladd, encryption adds, own buffer',
+         'ton': 'muladd, t = S + L, own buffer', 'm1': 'rotate amount masked in 16 bits'}
 for p in (1, 2, 4):
     data = {}
     for v in V:
