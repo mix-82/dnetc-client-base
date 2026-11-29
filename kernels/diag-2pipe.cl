@@ -40,7 +40,15 @@
   #define SWAP(x)     bitselect(amd_bytealign((uint)(x), (uint)(x), 3u), amd_bytealign((uint)(x), (uint)(x), 1u), 0xFF00FF00u)
 #elif defined(APPLE_M) // APPLE OPTIMIZED
   #if (APPLE_M >= 1) // rotate as a funnel shift of the value paired with itself
+    #if defined(PROBE_MASK) && (PROBE_MASK == 1)
+    #define ROTL(x, s)  convert_uint2(as_ulong2(((uint2)(x)).xxyy) >> convert_ulong2(convert_ushort2((uint2)(0u) - (uint2)(s)) & (ushort2)(31)))
+    #elif defined(PROBE_MASK) && (PROBE_MASK == 2)
+    #define ROTL(x, s)  convert_uint2(as_ulong2(((uint2)(x)).xxyy) >> convert_ulong2(((ushort2)(0) - convert_ushort2((uint2)(s))) & (ushort2)(31)))
+    #elif defined(PROBE_MASK) && (PROBE_MASK == 3)
+    #define ROTL(x, s)  convert_uint2(as_ulong2(((uint2)(x)).xxyy) >> convert_ulong2(convert_uchar2((uint2)(0u) - (uint2)(s)) & (uchar2)(31)))
+    #else
     #define ROTL(x, s)  convert_uint2(as_ulong2(((uint2)(x)).xxyy) >> convert_ulong2(((uint2)(0u) - (uint2)(s)) & (uint2)(31u)))
+    #endif
     #define ROTL3(x)    convert_uint2(as_ulong2(((uint2)(x)).xxyy) >> (ulong2)(29u))
     #define ROTL1(x, s) ((uint)(as_ulong((uint2)((uint)(x), (uint)(x))) >> ((0u - (uint)(s)) & 31u)))
   #endif
@@ -63,7 +71,7 @@
   #define ROUND1_OPT 1
 #endif
 
-#if (defined(__NVPTX__) && defined(NV_SM) && (NV_SM >= 120)) || (defined(APPLE_M) && (APPLE_M >= 1)) // ENABLE MULTIPLY-ADD OPTIMIZATION
+#if ((defined(__NVPTX__) && defined(NV_SM) && (NV_SM >= 120)) || (defined(APPLE_M) && (APPLE_M >= 1))) && !defined(PROBE_NO_MULADD) // ENABLE MULTIPLY-ADD OPTIMIZATION
   #define MULADD_OPT 1
 #endif
 
@@ -75,19 +83,33 @@
   // run time (see the kernel). The compiler keeps it in a uniform register,
   // and the multiply-add runs on the FMA unit instead of the half-rate ALU
   // the rotates need.
+  // PROBE: which of the two-input adds are multiply-adds
+  #if defined(PROBE_MULADD_ENC)
+    #define PM_T(x) (x)
+    #define PM_L(x) (x)
+    #define PM_E(x) ((x) * one)
+  #elif defined(PROBE_MULADD_T)
+    #define PM_T(x) ((x) * one)
+    #define PM_L(x) (x)
+    #define PM_E(x) (x)
+  #else
+    #define PM_T(x) ((x) * one)
+    #define PM_L(x) ((x) * one)
+    #define PM_E(x) ((x) * one)
+  #endif
   #define ROUND1(a, b, c, d) \
     S[a] = ROTL3(S[b] + (P + a * Q) + L[c]); \
-    t = S[a] * one + L[c]; \
-    L[d] = ROTL(L[d] * one + t, t)
+    t = PM_T(S[a]) + L[c]; \
+    L[d] = ROTL(PM_L(L[d]) + t, t)
 
   #define ROUND23(a, b, c, d) \
     S[a] = ROTL3(S[a] + S[b] + L[c]); \
-    t = S[a] * one + L[c]; \
-    L[d] = ROTL(L[d] * one + t, t)
+    t = PM_T(S[a]) + L[c]; \
+    L[d] = ROTL(PM_L(L[d]) + t, t)
 
   #define ENCRYPT(a) \
-    A = ROTL(A^B, B) * one + S[a]; \
-    B = ROTL(B^A, A) * one + S[a+1]
+    A = PM_E(ROTL(A^B, B)) + S[a]; \
+    B = PM_E(ROTL(B^A, A)) + S[a+1]
 #else
   #define ROUND1(a, b, c, d) \
     S[a] = ROTL3(S[b] + (P + a * Q) + L[c]); \

@@ -26,16 +26,19 @@ if [ ! -d "$OUT/applegpu" ]; then
   echo "applegpu clone: exit $?, commit $(git -C "$OUT/applegpu" rev-parse --short HEAD 2>/dev/null)"
 fi
 for p in 1 2 4; do
-  python3 -I metal/cl2metal.py kernels/cur-${p}pipe.cl "$OUT/rc5-${p}pipe.metal" $p || exit 1
+  python3 -I metal/cl2metal.py kernels/diag-${p}pipe.cl "$OUT/rc5-${p}pipe.metal" $p || exit 1
   R1=""
   [ $p != 1 ] && R1="-DROUND1_OPT=1"
-  for v in cur lit tpg arg buf; do
+  for v in cur lit tpg enc ton m1 m2 m3; do
     case $v in
       cur) D="" ;;
       lit) D="-DMULADD_OPT=1 -DONE_LITERAL=1" ;;
       tpg) D="-DMULADD_OPT=1" ;;
-      arg) D="-DMULADD_OPT=1 -DONE_ARG=1" ;;
-      buf) D="-DMULADD_OPT=1 -DONE_BUF=1" ;;
+      enc) D="-DMULADD_OPT=1 -DPROBE_MULADD_ENC=1" ;;
+      ton) D="-DMULADD_OPT=1 -DPROBE_MULADD_T=1" ;;
+      m1)  D="-DPROBE_MASK=1" ;;
+      m2)  D="-DPROBE_MASK=2" ;;
+      m3)  D="-DPROBE_MASK=3" ;;
     esac
     n=${p}p-$v
     echo "== $n: metal -O3 $R1 $D"
