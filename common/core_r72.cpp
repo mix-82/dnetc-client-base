@@ -119,6 +119,8 @@ extern "C" s32 rc5_72_unit_func_ocl_4pipe (RC5_72UnitWork *rc5_72unitwork, u32 *
 #elif (CLIENT_CPU == CPU_VULKAN)
 extern "C" s32 rc5_72_unit_func_vk_ref (RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *);
 extern "C" s32 rc5_72_unit_func_vk_1pipe (RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *);
+extern "C" s32 rc5_72_unit_func_vk_2pipe (RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *);
+extern "C" s32 rc5_72_unit_func_vk_4pipe (RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *);
 #elif (CLIENT_CPU == CPU_ARM64)
 extern "C" s32 rc5_72_unit_func_monika_4pipe(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *);
 extern "C" s32 rc5_72_unit_func_monika_2pipe(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *);
@@ -260,6 +262,8 @@ const char **corenames_for_contest_rc572()
   #elif (CLIENT_CPU == CPU_VULKAN)
       "VK ANSI 1-pipe",
       "VK 1-pipe",
+      "VK 2-pipe",
+      "VK 4-pipe",
   #else
       "ANSI 4-pipe",
       "ANSI 2-pipe",
@@ -719,7 +723,7 @@ int selcoreGetPreselectedCoreForProject_rc572(int device)
   #elif (CLIENT_CPU == CPU_CUDA)
     cindex = 0; // 1-pipe 64-threads
   #elif (CLIENT_CPU == CPU_VULKAN)
-    cindex = 1; // 1-pipe
+    // no default: the micro-bench selects the core, as for most OpenCL devices
   #elif (CLIENT_CPU == CPU_OPENCL)
     switch (detected_type)
     {
@@ -1080,6 +1084,14 @@ int selcoreSelectCore_rc572(Client *client, unsigned int threadindex,
         unit_func.gen_72 = rc5_72_unit_func_vk_1pipe;
         pipeline_count = 1;
         coresel = 1; // yes, we explicitly set coresel in the default case !
+        break;
+      case 2:
+        unit_func.gen_72 = rc5_72_unit_func_vk_2pipe;
+        pipeline_count = 2;
+        break;
+      case 3:
+        unit_func.gen_72 = rc5_72_unit_func_vk_4pipe;
+        pipeline_count = 4;
         break;
 
     // -----------
