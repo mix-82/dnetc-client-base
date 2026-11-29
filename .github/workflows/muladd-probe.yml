@@ -8,6 +8,9 @@ on:
   push:
     branches: [ muladd-probe-ci ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     strategy:
@@ -36,3 +39,42 @@ jobs:
 
     - name: Run on any OpenCL device
       run: PROBE_DEVICE_TYPE=all ./muladd_probe 20 5 || echo "exit code $?"
+
+  metal-tt:
+    # Offline Apple GPU code for the kernels with and without the multiply-add path (no GPU needed).
+    # Xcode 16 on macos-15 knows the GPU families up to the M4 generation, Xcode 26 adds the M5.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-15, macos-26 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Build the kernels for every Apple GPU target the toolchain knows
+      run: bash metal/run.sh metal-out
+
+    - name: What Apple's OpenCL compiler makes of get_local_size(1)
+      # exploratory: the framework's own compiler, to LLVM bitcode for its GPU target
+      run: |
+        OCLC=/System/Library/Frameworks/OpenCL.framework/Libraries/openclc
+        ls -la "$OCLC" || exit 0
+        for n in 1; do
+          for a in gpu_64 gpu_32; do
+            echo "== -arch $a"
+            "$OCLC" -x cl -cl-std=CL1.1 -D APPLE_M=1 -Os -arch $a -emit-llvm -c kernels/apple-${n}pipe.cl -o metal-out/apple-${n}pipe-$a.bc 2>&1 | head -20
+            ls -la metal-out/apple-${n}pipe-$a.bc 2>/dev/null || continue
+            strings -a metal-out/apple-${n}pipe-$a.bc | grep -i -E "local_size|air\\.|threads_per|get_" | sort | uniq -c | head -40
+          done
+        done
+        exit 0
+
+    - name: Upload results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: metal-tt-${{ matrix.os }}
+        path: metal-out/
+        if-no-files-found: warn
