@@ -52,6 +52,11 @@ void VulkanPrintExtendedGpuInfo(int device)
       VK_VERSION_MINOR(cont->apiVersion), VK_VERSION_PATCH(cont->apiVersion));
   if (cont->driverName[0] != 0)
     LogRaw("  Driver:          %s %s (driver id %u)\n", cont->driverName, cont->driverInfo, cont->driverID);
+  if (cont->hasPciAddress)
+  {
+    LogRaw("  PCI address:     %04x:%02x:%02x.%x\n", cont->pciDomain, cont->pciBus,
+        cont->pciDevice, cont->pciFunction);
+  }
   LogRaw("  Max group count: %u x %u x %u\n", cont->maxGroupCount[0], cont->maxGroupCount[1], cont->maxGroupCount[2]);
   LogRaw("  Max group size:  %u x %u x %u, %u invocations\n", cont->maxGroupSize[0], cont->maxGroupSize[1],
       cont->maxGroupSize[2], cont->maxGroupInvocations);

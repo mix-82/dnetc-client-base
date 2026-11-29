@@ -5,7 +5,8 @@
  *
  * Vulkan compute client: instance, device list and logical devices.
  *
- * Requires Vulkan 1.2. No extensions and no optional features are used.
+ * Requires Vulkan 1.2. No optional features are used, and no extensions
+ * except the two for portability drivers (see below).
 */
 
 #include <stdio.h>
@@ -28,6 +29,8 @@
 #if (CLIENT_OS == OS_MACOSX) && !defined(VK_USE_PORTABILITY_DRIVERS)
 #define VK_USE_PORTABILITY_DRIVERS
 #endif
+
+#define APPLE_VENDOR_ID 0x106b
 
 static int numDevices = VK_NOT_INITIALIZED;
 static vk_context_t *vk_context = NULL;
@@ -76,7 +79,6 @@ VkResult vk_diagnose(VkResult status, const char *where, const vk_context_t *con
 
 // -----------------------------------------------------------------------
 
-#ifdef VK_USE_PORTABILITY_DRIVERS
 // Is the extension offered by the instance (phys == VK_NULL_HANDLE) or by
 // the device?
 static bool ExtensionListed(VkPhysicalDevice phys, const char *name)
@@ -110,7 +112,6 @@ static bool ExtensionListed(VkPhysicalDevice phys, const char *name)
   free(exts);
   return listed;
 }
-#endif
 
 // -----------------------------------------------------------------------
 
@@ -128,10 +129,10 @@ vk_context_t *vk_get_context(int device)
 
 // -----------------------------------------------------------------------
 
-// Fills the description part of 'cont' for one physical device.
-// Returns false if the device is not to be listed at all. A listed device
-// that the client cannot use gets active = false and a log line saying why.
-static bool DescribeDevice(VkPhysicalDevice phys, int deviceNo, vk_context_t *cont)
+// Fills the description part of 'cont' for one physical device, all but
+// clientDeviceNo. Returns false if the device is not to be listed at all.
+// A listed device that the client cannot use gets active = false.
+static bool DescribeDevice(VkPhysicalDevice phys, vk_context_t *cont)
 {
   VkPhysicalDeviceProperties props;
 
@@ -144,7 +145,6 @@ static bool DescribeDevice(VkPhysicalDevice phys, int deviceNo, vk_context_t *co
 #endif
 
   memset(cont, 0, sizeof(*cont));
-  cont->clientDeviceNo = deviceNo;
   cont->physDevice     = phys;
   cont->apiVersion     = props.apiVersion;
   cont->vendorID       = props.vendorID;
@@ -160,26 +160,43 @@ static bool DescribeDevice(VkPhysicalDevice phys, int deviceNo, vk_context_t *co
   cont->maxGroupInvocations = props.limits.maxComputeWorkGroupInvocations;
 
   if (props.apiVersion < VK_API_VERSION_1_2)
-  {
-    Log("Device %d (%s) is not supported: its driver offers Vulkan %u.%u, 1.2 is required\n",
-        deviceNo, cont->deviceName,
-        VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion));
     return true;
-  }
 
-  // Driver identity. Part of Vulkan 1.2, so only asked for after the version check.
+  // Which driver this is and where the device sits (see VKSameGpu). The
+  // first two are part of Vulkan 1.2, so they are only asked for after the
+  // version check. The PCI address is an extension; reading it does not
+  // need the extension enabled, but the driver must list it.
   VkPhysicalDeviceDriverProperties driver;
+  VkPhysicalDeviceIDProperties ident;
+  VkPhysicalDevicePCIBusInfoPropertiesEXT pci;
   VkPhysicalDeviceProperties2 props2;
 
   memset(&driver, 0, sizeof(driver));
   driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+  memset(&ident, 0, sizeof(ident));
+  ident.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+  memset(&pci, 0, sizeof(pci));
+  pci.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT;
   memset(&props2, 0, sizeof(props2));
   props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
   props2.pNext = &driver;
+  driver.pNext = &ident;
+  cont->hasPciAddress = ExtensionListed(phys, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME);
+  if (cont->hasPciAddress)
+    ident.pNext = &pci;
   vkGetPhysicalDeviceProperties2(phys, &props2);
   cont->driverID = (u32) driver.driverID;
   memcpy(cont->driverName, driver.driverName, sizeof(cont->driverName) - 1);
   memcpy(cont->driverInfo, driver.driverInfo, sizeof(cont->driverInfo) - 1);
+  cont->pciDomain   = pci.pciDomain;
+  cont->pciBus      = pci.pciBus;
+  cont->pciDevice   = pci.pciDevice;
+  cont->pciFunction = pci.pciFunction;
+  if (ident.deviceLUIDValid)
+  {
+    cont->hasLUID = true;
+    memcpy(cont->deviceLUID, ident.deviceLUID, VK_LUID_SIZE);
+  }
 
   // First queue family that can run compute work.
   u32 familyCount = 0;
@@ -205,13 +222,87 @@ static bool DescribeDevice(VkPhysicalDevice phys, int deviceNo, vk_context_t *co
     }
   }
   if (!found)
-  {
-    Log("Device %d (%s) is not supported: no compute queue\n", deviceNo, cont->deviceName);
     return true;
-  }
 
   cont->active = true;
   return true;
+}
+
+// Says why a listed device cannot be used. DescribeDevice() has two reasons.
+// The client's log cuts lines at the screen width, so these are kept short.
+static void LogUnsupported(const vk_context_t *cont)
+{
+  if (cont->apiVersion < VK_API_VERSION_1_2)
+  {
+    Log("Device %d is not used: Vulkan %u.%u driver, 1.2 required\n", cont->clientDeviceNo,
+        VK_VERSION_MAJOR(cont->apiVersion), VK_VERSION_MINOR(cont->apiVersion));
+  }
+  else
+    Log("Device %d is not used: no compute queue\n", cont->clientDeviceNo);
+}
+
+// A driver older than Vulkan 1.2 cannot tell its name.
+static const char *DriverLabel(const vk_context_t *cont)
+{
+  if (cont->driverName[0] != 0)
+    return cont->driverName;
+  return cont->deviceName;
+}
+
+// -----------------------------------------------------------------------
+
+// With two Vulkan drivers installed for one GPU (MoltenVK and KosmicKrisp
+// on a Mac, RADV and AMDVLK for a Radeon, a vendor's driver and Mesa's
+// Vulkan on Direct3D 12 on Windows), Vulkan lists that GPU twice. The client
+// must not start two crunchers on it.
+bool VKSameGpu(const vk_context_t *a, const vk_context_t *b)
+{
+  // Where the device sits settles it, if both drivers tell.
+  if (a->hasPciAddress && b->hasPciAddress)
+  {
+    return a->pciDomain == b->pciDomain && a->pciBus == b->pciBus &&
+           a->pciDevice == b->pciDevice && a->pciFunction == b->pciFunction;
+  }
+  // An Apple GPU is the only one in its machine. Its two drivers agree on
+  // nothing but the vendor id: MoltenVK makes up a device id from the macOS
+  // version, KosmicKrisp always says 100.
+  if (a->vendorID == APPLE_VENDOR_ID && b->vendorID == APPLE_VENDOR_ID && a->driverID != b->driverID)
+    return true;
+  if (a->hasLUID && b->hasLUID)
+    return memcmp(a->deviceLUID, b->deviceLUID, VK_LUID_SIZE) == 0;
+
+  // Otherwise one model from two drivers is taken to be one GPU. Two cards
+  // of one model come from the same driver and stay two devices.
+  return a->vendorID == b->vendorID && a->deviceID == b->deviceID &&
+         a->driverID != b->driverID;
+}
+
+// The first driver that lists a GPU is used, unless only a later one meets
+// the client's requirements.
+int VKAddDevice(vk_context_t *list, int count, const vk_context_t *cont)
+{
+  for (int i = 0; i < count; i++)
+  {
+    if (VKSameGpu(&list[i], cont))
+    {
+      const vk_context_t *unused = cont;
+      vk_context_t replaced;
+
+      if (!list[i].active && cont->active)
+      {
+        replaced = list[i];
+        list[i] = *cont;
+        list[i].clientDeviceNo = i;
+        unused = &replaced;
+      }
+      Log("Device %d is listed by two Vulkan drivers\n", i);
+      Log("Using \"%s\", not \"%s\"\n", DriverLabel(&list[i]), DriverLabel(unused));
+      return count;
+    }
+  }
+  list[count] = *cont;
+  list[count].clientDeviceNo = count;
+  return count + 1;
 }
 
 // -----------------------------------------------------------------------
@@ -297,10 +388,17 @@ int InitializeVulkan(void)
   int listed = 0;
   for (u32 i = 0; i < physCount; i++)
   {
-    if (DescribeDevice(phys[i], listed, &vk_context[listed]))
-      listed++;
+    vk_context_t described;
+
+    if (DescribeDevice(phys[i], &described))
+      listed = VKAddDevice(vk_context, listed, &described);
   }
   free(phys);
+  for (int i = 0; i < listed; i++)
+  {
+    if (!vk_context[i].active)
+      LogUnsupported(&vk_context[i]);
+  }
 
   numDevices = listed;
   return numDevices;
