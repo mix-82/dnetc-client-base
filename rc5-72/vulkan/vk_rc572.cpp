@@ -6,7 +6,9 @@
  * Vulkan compute client: RC5-72 cores.
  *
  * Port of rc5-72/opencl/ocl_ref.cpp. Everything except the shader is shared
- * by all cores: a core is one entry in the table below.
+ * by all cores: a core is one entry in the table below. The 1-pipe core also
+ * runs this way, so it reads its results after every kernel run, which
+ * ocl_1pipe.cpp does not.
 */
 
 #include <stdio.h>
@@ -17,8 +19,9 @@
 #include "vk_compute.h"
 
 #include "rc5-ref.cpp"
+#include "rc5-1pipe.cpp"
 
-// Words in the constants buffer (the shaders use the first 9).
+// Words in the constants buffer (the shaders use the first 12).
 #define CONST_WORDS 16
 // Words in the output buffer. Must match OUT_WORDS in the shaders.
 #define OUT_WORDS 64
@@ -37,6 +40,7 @@ typedef struct
 } vk_core_t;
 
 static const vk_core_t core_ref = { VKCORE_REF, vk_rc5_ref_spv, sizeof(vk_rc5_ref_spv) };
+static const vk_core_t core_1pipe = { VKCORE_1PIPE, vk_rc5_1pipe_spv, sizeof(vk_rc5_1pipe_spv) };
 
 static u32 localSizeWanted = 0;
 
@@ -98,6 +102,13 @@ static void FillConstantBuffer(vk_context_t *cont, const RC5_72UnitWork *rc5_72u
 
   //keys in one row of the dispatch
   constPtr[8] = rowKeys;
+
+  //for the 1-pipe core: key_mid with its bytes swapped, and the first step
+  //of the key setup, which is the same for all keys of a run
+  constPtr[9] = SWAP32(rc5_72unitwork->L0.mid);
+  u32 l0 = ROTL(0xBF0A8B1D+rc5_72unitwork->L0.lo, 0x1d); //L0=ROTL(L0+S0,S0)=ROTL(L0+S0,0x1d)
+  constPtr[10] = l0;
+  constPtr[11] = ROTL3(l0+0xBF0A8B1D+0x5618cb1c);        //S1=ROTL3(Sc1+S0+L0)
 }
 
 // Tests 'keys' keys starting at the unit's L0 in one kernel run. If 'ms' is
@@ -381,4 +392,9 @@ static s32 rc5_72_unit_func_vk(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, 
 s32 rc5_72_unit_func_vk_ref(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *)
 {
   return rc5_72_unit_func_vk(rc5_72unitwork, iterations, &core_ref);
+}
+
+s32 rc5_72_unit_func_vk_1pipe(RC5_72UnitWork *rc5_72unitwork, u32 *iterations, void *)
+{
+  return rc5_72_unit_func_vk(rc5_72unitwork, iterations, &core_1pipe);
 }

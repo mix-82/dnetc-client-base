@@ -22,6 +22,7 @@ enum
 {
   VKCORE_NONE = 0,
   VKCORE_REF,
+  VKCORE_1PIPE,
   VKCORE_TOTAL
 };
 
