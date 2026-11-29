@@ -41,7 +41,7 @@ body, n = re.subn(
     r"                            device uint *outbuf [[buffer(1)]],\n"
     r"                            constant uint &one_arg [[buffer(2)]],\n"
     r"                            uint3 tpg [[threads_per_threadgroup]],\n"
-    r"                            uint gid [[thread_position_in_grid]])",
+    r"                            uint3 gid3 [[thread_position_in_grid]])",
     body)
 assert n == 1
 one_old = "  const uint one = (uint)get_local_size(1);\n"
@@ -51,7 +51,8 @@ one_new = ("  #if defined(ONE_LITERAL)\n  const uint one = 1u;\n"
            "  #else\n  const uint one = tpg.y;\n  #endif\n")
 assert body.count(one_old) == 1
 body = body.replace(one_old, one_new)
-body = body.replace("(uint)get_global_id(0)", "gid").replace("get_global_id(0)", "gid")
+# Metal wants the position and the group size as vectors of the same length
+body = body.replace("(uint)get_global_id(0)", "gid3.x").replace("get_global_id(0)", "gid3.x")
 body = body.replace("atomic_add(&outbuf[0], 1)",
                     "atomic_fetch_add_explicit((device atomic_uint *)outbuf, 1u, memory_order_relaxed)")
 assert "get_global_id" not in body and "atomic_add(" not in body and "__kernel" not in body and "get_local_size" not in body
