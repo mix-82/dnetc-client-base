@@ -26,21 +26,19 @@ edit("src/broadcom/compiler/nir_to_vir.c",
                 result = vir_ROR(c, src[0], src[1]);
                 break;
         case nir_op_urol:
-                /* A left rotate is a right rotate by the negated amount. For
-                 * a constant amount pick the equivalent value that fits a
-                 * small immediate.
-                 */
                 if (nir_src_is_const(instr->src[1].src)) {
-                        uint32_t n = nir_src_comp_as_uint(instr->src[1].src,
-                                                          instr->src[1].swizzle[0]) & 31;
-                        result = vir_ROR(c, src[0],
-                                         vir_uniform_ui(c, n > 16 ? 32 - n : -n));
+                        /* Negate the amount, keeping it within the small
+                         * immediate range. ror only uses the low 5 bits.
+                         */
+                        uint32_t n = nir_alu_src_as_uint(instr->src[1]) & 31;
+                        n = n > 16 ? 32 - n : -n;
+                        result = vir_ROR(c, src[0], vir_uniform_ui(c, n));
                 } else {
                         result = vir_ROR(c, src[0], vir_NEG(c, src[1]));
                 }
                 break;
 """)
 edit("src/gallium/drivers/v3d/v3d_screen.c",
-     "                .lower_fdiv = true,\n", "                .has_rotate32 = true,\n", after=False)
+     "                .has_uclz = true,\n", "                .has_rotate32 = true,\n")
 edit("src/broadcom/vulkan/v3dv_pipeline.c",
-     "      .lower_fdiv = true,\n", "      .has_rotate32 = true,\n", after=False)
+     "      .has_uclz = true,\n", "      .has_rotate32 = true,\n")
