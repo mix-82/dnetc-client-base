@@ -9,6 +9,8 @@
 // no files and does no project work. One run takes about a minute.
 //
 // usage: muladd_probe [rounds [launch_ms]]      default 300 rounds of 10 ms launches
+// Launches are sized with the host clock. Rates use the GPU's event timestamps when they agree with the
+// host clock and the host clock otherwise.
 // environment: PROBE_DEVICE=n      use the n-th GPU found (default 0)
 //              APPLE_M=n           build with -D APPLE_M=n instead of the value taken from the device name
 //              PROBE_HOST_CLOCK=1  time with the host clock only (no profiling queue)
@@ -106,6 +108,8 @@ static cl_mem obuf;
 static long n_event_time = 0;   // launches timed by the GPU's event timestamps
 static long n_host_time = 0;    // launches where those were missing and the host clock was used
 static double last_host = 0;    // host-clock time of the last launch
+static double last_event = 0;   // event-timestamp time of the last launch, 0 if the driver gave none
+static int use_host = 0;        // 1 = the event timestamps disagree with the host clock; do not use them
 
 static double now(void)
 {
@@ -209,10 +213,18 @@ static double launch(variant_t *x, size_t items, cl_int *err)
   clReleaseEvent(e);
   if (*err != CL_SUCCESS)
     return -1;
+  last_event = 0;
   if (p0 == CL_SUCCESS && p1 == CL_SUCCESS && t1 > t0)
   {
-    n_event_time++;
-    return (double)(t1 - t0) * 1e-9;
+    last_event = (double)(t1 - t0) * 1e-9;
+#ifdef PROBE_TEST_EVENT_DIV
+    last_event /= PROBE_TEST_EVENT_DIV;   // test only: pretend the driver's timestamps are not nanoseconds
+#endif
+    if (!use_host)
+    {
+      n_event_time++;
+      return last_event;
+    }
   }
   n_host_time++;
   return last_host;
@@ -340,7 +352,7 @@ int main(int argc, char **argv)
     return 2;
   }
   setvbuf(stdout, NULL, _IOLBF, 0);
-  printf("muladd_probe 2 (kernels from dnetc-client-base branch opencl-nv-muladd)\n");
+  printf("muladd_probe 3 (kernels from dnetc-client-base branch opencl-nv-muladd)\n");
   struct utsname un;
   if (uname(&un) == 0)
     printf("system: %s %s %s\n", un.sysname, un.release, un.machine);
@@ -443,6 +455,9 @@ int main(int argc, char **argv)
   obuf = clCreateBuffer(ctx, CL_MEM_READ_WRITE, sizeof(cl_uint) * OUT_WORDS, NULL, &st);
 
   printf("\nbuilding and sizing:\n");
+  double round_host = 0;        // host-clock time of one launch of every variant
+  double clock_ratio_sum = 0;   // event-timestamp time / host-clock time, summed over the variants
+  int clock_ratio_n = 0;
   unit_t nomatch = { 0xcc, 0x55555555, 0xaaaaaaaa, 0x21436587, 0xa9cbed0f, 0x12345678, 0x9abcdef0 };
   for (int i = 0; i < NVAR; i++)
   {
@@ -477,7 +492,8 @@ int main(int argc, char **argv)
       continue;
     }
     set_args(&v[i]);
-    // size the launch: a "no match" unit, grown until one launch takes about the target time
+    // size the launch: a "no match" unit, grown until one launch takes about the target time by the
+    // host clock (not by the event timestamps: some drivers do not report those in nanoseconds)
     fill(&nomatch, 0);
     size_t items = 1 << 14;
     cl_int err = CL_SUCCESS;
@@ -485,22 +501,35 @@ int main(int argc, char **argv)
     for (int k = 0; k < 10; k++)
     {
       double t = launch(&v[i], items, &err);
-      if (err != CL_SUCCESS || t <= 0)
+      if (err != CL_SUCCESS || t <= 0 || last_host <= 0)
       {
         bad = 1;
         break;
       }
-      double wanted = (double)items * target / t;
+      double wanted = (double)items * target / last_host;
       if (wanted > (double)items * 16.0)
         wanted = (double)items * 16.0;
       items = ((size_t)wanted + 1023) / 1024 * 1024;
       if (items < 1024)
         items = 1024;
     }
+    if (!bad)
+    {
+      // one launch of the final size: its time is used for the estimate and to compare the two clocks
+      double t = launch(&v[i], items, &err);
+      if (err != CL_SUCCESS || t <= 0 || last_host <= 0)
+        bad = 1;
+    }
     if (bad)
     {
       printf("  %-24s launch failed while sizing (%d)\n", v[i].label, err);
       continue;
+    }
+    round_host += last_host;
+    if (last_event > 0)
+    {
+      clock_ratio_sum += last_event / last_host;
+      clock_ratio_n++;
     }
     v[i].items = items;
     v[i].rate = calloc((size_t)rounds, sizeof(double));
@@ -508,6 +537,17 @@ int main(int argc, char **argv)
     v[i].ok = 1;
     printf("  %-24s %s \"%s\": built in %.2f s, %zu work items (%zu keys) per launch\n",
            v[i].label, v[i].file, opts, btime, items, items * (size_t)v[i].pipes);
+  }
+
+  if (clock_ratio_n > 0)
+  {
+    double clock_ratio = clock_ratio_sum / clock_ratio_n;
+    printf("one launch by the event timestamps / by the host clock: %.4f\n", clock_ratio);
+    if (clock_ratio < 0.5 || clock_ratio > 1.1)
+    {
+      printf("note: the event timestamps do not agree with the host clock; every rate below uses the host clock\n");
+      use_host = 1;
+    }
   }
 
   printf("\ncorrectness:\n");
@@ -521,6 +561,11 @@ int main(int argc, char **argv)
   n_event_time = 0;
   n_host_time = 0;
   unit_t a = nomatch;
+  int step = rounds / 10;
+  if (step < 1)
+    step = 1;
+  printf("\ntimed part: %d rounds, about %.0f s in all; a line is printed every %d rounds\n",
+         rounds, round_host * rounds, step);
   double started = now();
   for (int r = 0; r < rounds; r++)
   {
@@ -542,6 +587,8 @@ int main(int argc, char **argv)
       x->rate_host[r] = (double)(x->items * (size_t)x->pipes) / last_host;
     }
     key_add(&a, 0x1234567);
+    if ((r + 1) % step == 0 && r + 1 < rounds)
+      printf("  round %d of %d done, %.0f s\n", r + 1, rounds, now() - started);
   }
   printf("\ntimed part took %.1f s; launches timed by the GPU's event timestamps: %ld, by the host clock: %ld\n",
          now() - started, n_event_time, n_host_time);

@@ -23,8 +23,9 @@ In Terminal, in this folder:
   ./muladd_probe | tee result1.txt
   ./muladd_probe | tee result2.txt
 
-Each run takes about a minute. Please leave the Mac otherwise idle while it runs, and on a laptop have
-it plugged in.
+Each run takes about a minute. After its checks it prints the expected time and then a line every 30
+rounds, so you can see it is working. Please leave the Mac otherwise idle while it runs, and on a
+laptop have it plugged in.
 
 What to send back
 -----------------
