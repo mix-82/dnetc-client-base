@@ -32,10 +32,15 @@ typedef struct
 
 extern int frame_bad(void);
 extern int frame_good(void);
+extern int frame_bad_16k(void);
+extern int frame_bad_64k(void);
+extern int frame_bad_256k(void);
+extern int below_rsp_4k(void);
+extern int below_rsp_16k(void);
 extern int rc5_72_unit_func_avx512z(unitwork *w, unsigned int *iterations, void *mem);
 extern int rc5_72_unit_func_avx2m(unitwork *w, unsigned int *iterations, void *mem);
 
-static const char *TARGETS[] = { "standin_bad", "standin_good", "avx512z", "avx2m" };
+static const char *TARGETS[] = { "standin_bad", "standin_good", "avx512z", "avx2m", "bad_16k", "bad_64k", "bad_256k", "below_rsp_8k", "below_rsp_20k" };
 
 static int g_target = 0;
 static int g_use = 0;
@@ -87,6 +92,26 @@ static __declspec(noinline) void call_target(void)
   else if (g_target == 1)
   {
     frame_good();
+  }
+  else if (g_target == 4)
+  {
+    frame_bad_16k();
+  }
+  else if (g_target == 5)
+  {
+    frame_bad_64k();
+  }
+  else if (g_target == 6)
+  {
+    frame_bad_256k();
+  }
+  else if (g_target == 7)
+  {
+    below_rsp_4k();
+  }
+  else if (g_target == 8)
+  {
+    below_rsp_16k();
   }
   else
   {
@@ -166,7 +191,7 @@ int main(int argc, char **argv)
   printf("target         stack used before call   exit code   result\n");
   char self[MAX_PATH];
   GetModuleFileNameA(NULL, self, MAX_PATH);
-  for (int t = 0; t < 4; t++)
+  for (int t = 0; t < 9; t++)
   {
     if (t == 2 && !avx512)
     {
@@ -178,7 +203,10 @@ int main(int argc, char **argv)
       printf("%-14s skipped (no AVX2)\n", TARGETS[t]);
       continue;
     }
-    for (int use = 0; use <= 8192; use += 256)
+    int step = 256;
+    if (t >= 4)
+      step = 2048;
+    for (int use = 0; use <= 8192; use += step)
     {
       char cmd[2 * MAX_PATH];
       snprintf(cmd, sizeof(cmd), "\"%s\" child %d %d", self, t, use);
