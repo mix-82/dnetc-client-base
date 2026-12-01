@@ -1,0 +1,40 @@
+name: stackprobe
+
+# One-off check: does a core whose 6968-byte frame is written lowest address first fault on a Windows thread
+# created with an 8192-byte stack size, as the dnetc client creates its crunch threads? Runs the PR 42 AVX-512 core
+# where the CPU has AVX-512F, MIX AVX2 (page-probing prologue) and two stand-ins everywhere.
+
+on:
+  push:
+    branches: [ stackprobe-ci ]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - name: NASM
+      shell: cmd
+      run: choco install nasm -y --no-progress
+    - name: Build
+      shell: cmd
+      run: |
+        set "PATH=C:\Program Files\NASM;%PATH%"
+        nasm -v
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x64
+        nasm -O5 -f win64 -D_WINDOWS -o avx512z.obj r72-avx512z.asm
+        nasm -O5 -f win64 -D_WINDOWS -o avx2m.obj r72-avx2m.asm
+        nasm -O5 -f win64 -o standin.obj standin.asm
+        cl /nologo /O2 /W3 stackprobe.c avx512z.obj avx2m.obj standin.obj /Fe:stackprobe.exe
+    - name: Run
+      shell: cmd
+      run: stackprobe.exe
