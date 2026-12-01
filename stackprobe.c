@@ -37,6 +37,8 @@ extern int frame_bad_64k(void);
 extern int frame_bad_256k(void);
 extern int below_rsp_4k(void);
 extern int below_rsp_16k(void);
+extern int frame_n(unsigned long long size);
+static unsigned long long g_size = 0;
 extern int rc5_72_unit_func_avx512z(unitwork *w, unsigned int *iterations, void *mem);
 extern int rc5_72_unit_func_avx2m(unitwork *w, unsigned int *iterations, void *mem);
 
@@ -113,6 +115,10 @@ static __declspec(noinline) void call_target(void)
   {
     below_rsp_16k();
   }
+  else if (g_target == 9)
+  {
+    frame_n(g_size);
+  }
   else
   {
     unitwork w;
@@ -175,8 +181,11 @@ static int child(int target, int use)
 
 int main(int argc, char **argv)
 {
-  if (argc == 4 && strcmp(argv[1], "child") == 0)
+  if (argc == 5 && strcmp(argv[1], "child") == 0)
+  {
+    g_size = strtoull(argv[4], NULL, 10);
     return child(atoi(argv[2]), atoi(argv[3]));
+  }
 
   int avx512 = has_avx512();
   int avx2 = has_avx2();
@@ -209,7 +218,7 @@ int main(int argc, char **argv)
     for (int use = 0; use <= 8192; use += step)
     {
       char cmd[2 * MAX_PATH];
-      snprintf(cmd, sizeof(cmd), "\"%s\" child %d %d", self, t, use);
+      snprintf(cmd, sizeof(cmd), "\"%s\" child %d %d 0", self, t, use);
       STARTUPINFOA si;
       PROCESS_INFORMATION pi;
       memset(&si, 0, sizeof(si));
@@ -235,6 +244,40 @@ int main(int argc, char **argv)
       printf("%-14s %6d                   0x%08lX  %s\n", TARGETS[t], use, code, res);
       fflush(stdout);
     }
+  }
+  printf("frame size sweep (frame written lowest address first)\n");
+  static const unsigned long long sizes[] = { 6968, 7176, 7688, 8200, 8712, 9224, 9736, 10248, 11272, 12296, 14344, 16392 };
+  for (int k = 0; k < (int)(sizeof(sizes) / sizeof(sizes[0])); k++)
+  {
+    int faults = 0;
+    int cases = 0;
+    int first_fault_use = -1;
+    for (int use = 0; use <= 12288; use += 512)
+    {
+      char cmd[2 * MAX_PATH];
+      snprintf(cmd, sizeof(cmd), "\"%s\" child 9 %d %llu", self, use, sizes[k]);
+      STARTUPINFOA si;
+      PROCESS_INFORMATION pi;
+      memset(&si, 0, sizeof(si));
+      si.cb = sizeof(si);
+      memset(&pi, 0, sizeof(pi));
+      if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
+        continue;
+      WaitForSingleObject(pi.hProcess, 60000);
+      DWORD code = 0;
+      GetExitCodeProcess(pi.hProcess, &code);
+      CloseHandle(pi.hThread);
+      CloseHandle(pi.hProcess);
+      cases++;
+      if (code != 0)
+      {
+        faults++;
+        if (first_fault_use < 0)
+          first_fault_use = use;
+      }
+    }
+    printf("SWEEP frame %6llu bytes: %d of %d cases faulted, first at stack use %d\n", sizes[k], faults, cases, first_fault_use);
+    fflush(stdout);
   }
   return 0;
 }

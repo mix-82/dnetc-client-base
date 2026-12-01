@@ -60,3 +60,13 @@ below_rsp_16k:
     mov     eax, [rsp - 20480]
     xor     eax, eax
     ret
+
+; Frame of rcx bytes (rcx = 8 mod 16), written lowest address first.
+[GLOBAL frame_n]
+frame_n:
+    sub     rsp, rcx
+    vmovdqa [rsp], xmm6
+    vmovdqa xmm6, [rsp]
+    add     rsp, rcx
+    xor     eax, eax
+    ret
