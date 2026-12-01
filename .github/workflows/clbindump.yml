@@ -1,0 +1,66 @@
+name: clbindump
+
+# One-off builds of clbindump for Windows ARM64 and Linux ARM64. The runners have no GPU, so the program is
+# only started to show that it loads; the packages are uploaded as artifacts.
+
+on:
+  push:
+    branches: [ qcom-capture-ci ]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+    - name: OpenCL headers
+      shell: bash
+      run: git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-Headers "$RUNNER_TEMP/OpenCL-Headers"
+    - name: Build
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" arm64
+        cl /nologo /O2 /W3 /I "%RUNNER_TEMP%\OpenCL-Headers" clbindump.c /Fe:clbindump.exe
+    - name: Start it (no GPU here)
+      shell: bash
+      run: ./clbindump.exe || echo "exit code $?"
+    - name: Package
+      shell: bash
+      run: |
+        mkdir clbindump-win-arm64
+        cp clbindump.exe README.txt clbindump-win-arm64/
+        cp -r kernels clbindump-win-arm64/
+        7z a clbindump-win-arm64.zip clbindump-win-arm64
+    - uses: actions/upload-artifact@v4
+      with:
+        name: clbindump-win-arm64
+        path: clbindump-win-arm64.zip
+
+  linux-arm64:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+    - name: OpenCL headers
+      run: git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-Headers "$RUNNER_TEMP/OpenCL-Headers"
+    - name: Build
+      run: |
+        gcc --version | head -1
+        ldd --version | head -1
+        gcc -O2 -Wall -Wextra -I "$RUNNER_TEMP/OpenCL-Headers" -o clbindump clbindump.c -ldl
+    - name: Start it (no GPU here)
+      run: ./clbindump || echo "exit code $?"
+    - name: Package
+      run: |
+        mkdir clbindump-linux-arm64
+        cp clbindump README.txt clbindump-linux-arm64/
+        cp -r kernels clbindump-linux-arm64/
+        tar czf clbindump-linux-arm64.tar.gz clbindump-linux-arm64
+    - uses: actions/upload-artifact@v4
+      with:
+        name: clbindump-linux-arm64
+        path: clbindump-linux-arm64.tar.gz
