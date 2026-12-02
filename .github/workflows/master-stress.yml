@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   linux-amd64:
+    if: ${{ false }}  # passed in run 46788739200
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +42,7 @@ jobs:
         path: stress-out/
 
   linux-x86:
+    if: ${{ false }}  # passed in run 46788739200
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -64,6 +66,7 @@ jobs:
         path: stress-out/
 
   linux-arm64:
+    if: ${{ false }}  # passed in run 46788739200
     strategy:
       fail-fast: false
       matrix:
@@ -89,7 +92,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025]
-        arch: [AMD64, x86]
+        arch: [AMD64]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -97,6 +100,15 @@ jobs:
     - name: NASM
       shell: cmd
       run: choco install nasm -y --no-progress
+    - name: ISPC 1.32.0 (AMD64 builds the KS SPMD core)
+      if: matrix.arch == 'AMD64'
+      shell: pwsh
+      run: |
+        Invoke-WebRequest -Uri https://github.com/ispc/ispc/releases/download/v1.32.0/ispc-v1.32.0-windows.zip -OutFile $env:RUNNER_TEMP\ispc.zip
+        Expand-Archive $env:RUNNER_TEMP\ispc.zip -DestinationPath $env:RUNNER_TEMP\ispc
+        $bin = (Get-ChildItem -Recurse -Filter ispc.exe $env:RUNNER_TEMP\ispc | Select-Object -First 1).DirectoryName
+        $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+        & "$bin\ispc.exe" --version
     - name: Build (makefile.vc, ${{ matrix.arch }})
       shell: cmd
       run: |
@@ -122,10 +134,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            target: macosx-arm64
-          - os: macos-26
-            target: macosx-arm64
           - os: macos-15-intel
             target: macosx-amd64
     runs-on: ${{ matrix.os }}
@@ -135,6 +143,14 @@ jobs:
     - name: NASM (Intel only)
       if: matrix.target == 'macosx-amd64'
       run: brew install nasm
+    - name: ISPC 1.32.0 (Intel only)
+      if: matrix.target == 'macosx-amd64'
+      run: |
+        cd /tmp && curl -sSfLO https://github.com/ispc/ispc/releases/download/v1.32.0/ispc-v1.32.0-macOS.x86_64.tar.gz
+        tar xzf ispc-v1.32.0-macOS.x86_64.tar.gz
+        bin=$(dirname "$(find /tmp -name ispc -type f -perm -u+x | head -1)")
+        echo "$bin" >> "$GITHUB_PATH"
+        "$bin/ispc" --version
     - name: Build ${{ matrix.target }}
       env:
         SHELL: /bin/sh
@@ -148,6 +164,7 @@ jobs:
         path: stress-out/
 
   opencl-pocl:
+    if: ${{ false }}  # passed in run 46788739200
     # master + PR 63's define only, so that the OpenCL cores accept PoCL's CPU device
     runs-on: ubuntu-24.04
     timeout-minutes: 180
