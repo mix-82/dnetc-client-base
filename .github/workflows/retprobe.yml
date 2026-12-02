@@ -1,0 +1,60 @@
+name: retprobe
+
+# One-off test branch, not for merge. Builds ci-retprobe/retprobe.c in four modes for ARM64 and x64, with the
+# compiler and linker options plat/win/w32cuis.c (dnetc.com) gets from makefile.vc, runs each 5 times on the
+# runner as a baseline, and uploads the executables and results for a Snapdragon X2 run.
+on:
+  push:
+    branches: [retprobe-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-11-arm
+            arch: arm64
+            vcvars: arm64
+            machine: ARM64
+          - os: windows-2025
+            arch: x64
+            vcvars: x64
+            machine: X64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build four modes (${{ matrix.arch }})
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.vcvars }} > nul
+        cl 2>&1 | findstr /i "version"
+        mkdir out\${{ matrix.arch }}
+        for %%m in (1 2 3 4) do (
+          cl -c -Ox -Zl -nologo -D__WIN32__ -W4 -GR- -GA -GF -Gy -DHAVE_SNPRINTF -MT -DNDEBUG -GS- -EHs-c- -wd4996 -DMODE=%%m -Fo:out\retprobe-%%m.obj ci-retprobe\retprobe.c || exit /b 1
+          link /nologo /incremental:no /machine:${{ matrix.machine }} /release /SUBSYSTEM:CONSOLE,3.10 /NODEFAULTLIB /entry:main /OUT:out\${{ matrix.arch }}\retprobe-%%m.exe advapi32.lib user32.lib kernel32.lib gdi32.lib out\retprobe-%%m.obj || exit /b 1
+        )
+        ren out\${{ matrix.arch }}\retprobe-1.exe retprobe-1-k32-return.exe
+        ren out\${{ matrix.arch }}\retprobe-2.exe retprobe-2-user32-return.exe
+        ren out\${{ matrix.arch }}\retprobe-3.exe retprobe-3-like-dnetccom-return.exe
+        ren out\${{ matrix.arch }}\retprobe-4.exe retprobe-4-like-dnetccom-exitprocess.exe
+        dir out\${{ matrix.arch }}
+        for %%f in (out\${{ matrix.arch }}\*.exe) do dumpbin /imports %%f | findstr /i "\.dll"
+    - name: Baseline run on the runner
+      shell: pwsh
+      run: |
+        Copy-Item ci-retprobe\run.ps1 out\
+        & out\run.ps1 -Out "$env:RUNNER_TEMP\baseline"
+        Copy-Item "$env:RUNNER_TEMP\baseline\*" out\ -Recurse
+        Rename-Item out\results.txt "baseline-${{ matrix.os }}-results.txt"
+        Rename-Item out\crash-records.txt "baseline-${{ matrix.os }}-crash-records.txt"
+        Remove-Item out\run.ps1, out\*.obj
+    - uses: actions/upload-artifact@v4
+      with:
+        name: retprobe-${{ matrix.arch }}
+        path: out/
