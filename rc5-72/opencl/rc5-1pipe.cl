@@ -35,6 +35,8 @@
     #define ROTL(x, s)  ((uint)(as_ulong((uint2)((uint)(x), (uint)(x))) >> ((0u - (uint)(s)) & 31u)))
     #define ROTL3(x)    ((uint)(as_ulong((uint2)((uint)(x), (uint)(x))) >> 29u))
   #endif
+#elif defined(QCOM_ADRENO) // QUALCOMM OPTIMIZED: shifts become one shift and one shift-or, rotate() adds an and
+  #define ROTL(x, s)  (((uint)(x) << (uint)(s)) | ((uint)(x) >> (0u - (uint)(s))))
 #endif
 
 #ifndef ROTL // STANDARD OPENCL

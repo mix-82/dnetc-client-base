@@ -488,6 +488,25 @@ bool GetAppleComputeCapability(cl_device_id device, int &m_version)
   return true; // Apple GPU; 0 = generation unknown
 }
 
+bool IsQualcommAdreno(cl_device_id device)
+{
+  // Qualcomm's own OpenCL driver only; Mesa (freedreno) uses a different compiler
+  cl_uint vendor;
+  if (clGetDeviceInfo(device, CL_DEVICE_VENDOR_ID, sizeof(vendor), &vendor, NULL) != CL_SUCCESS)
+    return false;
+  if (vendor != 0x5143) // Qualcomm PCI Vendor ID
+    return false;
+  cl_platform_id platform;
+  if (clGetDeviceInfo(device, CL_DEVICE_PLATFORM, sizeof(platform), &platform, NULL) != CL_SUCCESS)
+    return false;
+  char platformBuffer[256] = {0};
+  if (clGetPlatformInfo(platform, CL_PLATFORM_VENDOR, sizeof(platformBuffer), platformBuffer, NULL) != CL_SUCCESS)
+    return false;
+  if (strcmp(platformBuffer, "QUALCOMM") != 0)
+    return false;
+  return true;
+}
+
 bool BuildCLProgram(ocl_context_t *cont, const char* programText, const char *kernelName)
 {
   char *decoded_src = (char*)malloc(strlen(programText)+1);
@@ -556,6 +575,10 @@ bool BuildCLProgram(ocl_context_t *cont, const char* programText, const char *ke
       snprintf(appleOption1, sizeof(appleOption1), "-D APPLE_M=%d", apple_m); // chip generation
 
       snprintf(buildOptions, sizeof(buildOptions), "%s %s", clOption, appleOption1); // Apple build options
+    }
+    else if (IsQualcommAdreno(cont->deviceID)) // Qualcomm
+    {
+      snprintf(buildOptions, sizeof(buildOptions), "%s %s", clOption, "-D QCOM_ADRENO=1"); // Qualcomm build options
     }
     else // GENERIC
       snprintf(buildOptions, sizeof(buildOptions), "%s", clOption);  // Generic manufacturer build options
