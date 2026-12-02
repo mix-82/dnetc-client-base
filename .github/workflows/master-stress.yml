@@ -1,0 +1,174 @@
+name: master stress
+
+# One-off test branch, not for merge: upstream master (dc159beb, PR 42 merged) built for every CPU type the
+# GitHub runners offer, then -cpuinfo and -stress rc5-72 on every core, one core at a time (ci-stress/stress.sh).
+# Runner CPUs vary between jobs (AMD EPYC / Intel Xeon; AVX-512 only on some), so x64 jobs run twice.
+# The last job adds PR 63's build define (OCL_ALLOW_CPU_DEVICES) so the OpenCL cores can be stressed on PoCL.
+# Nothing is fetched from or sent to distributed.net.
+on:
+  push:
+    branches: [master-stress-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-amd64:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04]
+        rep: [1, 2]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@v4
+    - name: Tools (as the upstream CI)
+      run: |
+        sudo apt-get install -y -qq nasm wget > /dev/null
+        cd /tmp && wget -q https://github.com/ispc/ispc/releases/download/v1.32.0/ispc-v1.32.0-linux.tar.gz
+        tar xzf ispc-v1.32.0-linux.tar.gz && sudo install ispc-v1.32.0-linux/bin/ispc /usr/bin/
+    - name: Build linux-amd64
+      env:
+        SHELL: /bin/sh
+      run: ./configure linux-amd64 > configure.log 2>&1 && make > make.log 2>&1 || { tail -30 make.log; exit 1; }
+    - name: Stress every core
+      run: bash ci-stress/stress.sh ./dnetc linux-amd64-${{ matrix.os }}-${{ matrix.rep }}
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: linux-amd64-${{ matrix.os }}-${{ matrix.rep }}
+        path: stress-out/
+
+  linux-x86:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@v4
+    - name: Tools
+      run: sudo apt-get install -y -qq nasm gcc-multilib g++-multilib > /dev/null
+    - name: Build linux-x86 (32-bit)
+      env:
+        SHELL: /bin/sh
+      run: |
+        mkdir -p m32 && for c in gcc g++ cc c++; do printf '#!/bin/sh\nexec /usr/bin/%s -m32 "$@"\n' $c > m32/$c; chmod +x m32/$c; done
+        export PATH=$PWD/m32:$PATH
+        linux32 ./configure linux-x86 > configure.log 2>&1 && linux32 make > make.log 2>&1 || { tail -30 make.log; exit 1; }
+        file dnetc
+    - name: Stress every core
+      run: bash ci-stress/stress.sh ./dnetc linux-x86
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: linux-x86
+        path: stress-out/
+
+  linux-arm64:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build linux-arm64
+      env:
+        SHELL: /bin/sh
+      run: ./configure linux-arm64 > configure.log 2>&1 && make > make.log 2>&1 || { tail -30 make.log; exit 1; }
+    - name: Stress every core
+      run: bash ci-stress/stress.sh ./dnetc linux-arm64-${{ matrix.os }}
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: linux-arm64-${{ matrix.os }}
+        path: stress-out/
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        arch: [AMD64, x86]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@v4
+    - name: NASM
+      shell: cmd
+      run: choco install nasm -y --no-progress
+    - name: Build (makefile.vc, ${{ matrix.arch }})
+      shell: cmd
+      run: |
+        set "PATH=C:\Program Files\NASM;%PATH%"
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        if "${{ matrix.arch }}"=="AMD64" (call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x64) else (call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x86)
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=${{ matrix.arch }} > build.log 2>&1
+        set RC=%ERRORLEVEL%
+        if not "%RC%"=="0" (type build.log & exit /b %RC%)
+        dir dnetc.exe
+    - name: Stress every core
+      shell: bash
+      run: bash ci-stress/stress.sh ./dnetc.exe windows-${{ matrix.os }}-${{ matrix.arch }}
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: windows-${{ matrix.os }}-${{ matrix.arch }}
+        path: stress-out/
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: macosx-arm64
+          - os: macos-26
+            target: macosx-arm64
+          - os: macos-15-intel
+            target: macosx-amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@v4
+    - name: NASM (Intel only)
+      if: matrix.target == 'macosx-amd64'
+      run: brew install nasm
+    - name: Build ${{ matrix.target }}
+      env:
+        SHELL: /bin/sh
+      run: ./configure ${{ matrix.target }} > configure.log 2>&1 && make > make.log 2>&1 || { tail -30 configure.log; tail -30 make.log; exit 1; }
+    - name: Stress every core
+      run: bash ci-stress/stress.sh ./dnetc ${{ matrix.target }}-${{ matrix.os }}
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.target }}-${{ matrix.os }}
+        path: stress-out/
+
+  opencl-pocl:
+    # master + PR 63's define only, so that the OpenCL cores accept PoCL's CPU device
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+    - uses: actions/checkout@v4
+    - name: Tools
+      run: sudo apt-get install -y -qq ocl-icd-opencl-dev pocl-opencl-icd clinfo > /dev/null && clinfo -l
+    - name: PR 63 (OCL_ALLOW_CPU_DEVICES)
+      run: |
+        git -c user.name=ci -c user.email=ci@localhost fetch -q https://github.com/mix-82/dnetc-client-base.git opencl-allow-cpu-devices
+        git log -1 --format='%H %s' FETCH_HEAD
+        git cherry-pick -n FETCH_HEAD
+        git diff --cached --stat
+    - name: Build linux-amd64-opencl with OCL_ALLOW_CPU_DEVICES
+      env:
+        SHELL: /bin/sh
+      run: ./configure linux-amd64-opencl > configure.log 2>&1 && make CC="g++ -DOCL_ALLOW_CPU_DEVICES" > make.log 2>&1 || { tail -30 make.log; exit 1; }
+    - name: Stress every OpenCL core on PoCL
+      run: bash ci-stress/stress.sh ./dnetc opencl-pocl-linux-amd64
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: opencl-pocl-linux-amd64
+        path: stress-out/
