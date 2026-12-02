@@ -1,0 +1,108 @@
+name: dnetc.com exit test builds
+
+# One-off test branch, not for merge. Windows ARM64 OpenCL client (557eb199 = master + PR 64 + PR 62) in three forms for
+# a Snapdragon X2 test of the dnetc.com exit crash:
+#   v1-packed      dnetc.com + UPX-packed dnetc.exe, as makezip releases them
+#   v2-unpacked    dnetc.com + dnetc.exe without UPX
+#   v3-exitprocess dnetc.com from the TEST commit (ExitProcess instead of returning from main) + the packed dnetc.exe
+on:
+  push:
+    branches: [cuis-exit-ci]
+
+permissions:
+  contents: read
+
+env:
+  KHRONOS_TAG: v2026.05.29
+  HEADERS_SHA: 6fe718c31a45fe25151362a72ef041c3a1047cbd
+  LOADER_SHA: b7bd2803acc779c03d96588e9ca9e9568a18698a
+
+jobs:
+  build:
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: OpenCL headers and ICD loader for ARM64
+      shell: bash
+      run: |
+        set -e
+        T=$(cygpath -m "$RUNNER_TEMP")
+        git clone -q --depth 1 --branch "$KHRONOS_TAG" https://github.com/KhronosGroup/OpenCL-Headers "$T/OpenCL-Headers"
+        git clone -q --depth 1 --branch "$KHRONOS_TAG" https://github.com/KhronosGroup/OpenCL-ICD-Loader "$T/OpenCL-ICD-Loader"
+        [ "$(git -C "$T/OpenCL-Headers" rev-parse HEAD)" = "$HEADERS_SHA" ]
+        [ "$(git -C "$T/OpenCL-ICD-Loader" rev-parse HEAD)" = "$LOADER_SHA" ]
+        cmake -S "$T/OpenCL-ICD-Loader" -B "$T/icd-build" -A ARM64 -DOPENCL_ICD_LOADER_HEADERS_DIR="$T/OpenCL-Headers" -DBUILD_TESTING=OFF > /dev/null
+        cmake --build "$T/icd-build" --config Release --target OpenCL > /dev/null
+        mkdir -p "$T/ocl/include" "$T/ocl/lib/arm64" "$T/ocl/bin"
+        cp -r "$T/OpenCL-Headers/CL" "$T/ocl/include/"
+        cp "$T/icd-build/Release/OpenCL.lib" "$T/ocl/lib/arm64/"
+        cp "$T/icd-build/Release/OpenCL.dll" "$T/ocl/bin/"
+    - name: UPX 5.3.0 and zip
+      shell: pwsh
+      run: |
+        $v = "5.3.0"
+        $zip = "$env:RUNNER_TEMP\upx.zip"
+        Invoke-WebRequest -Uri "https://github.com/upx/upx/releases/download/v$v/upx-$v-win64.zip" -OutFile $zip
+        $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+        if ($hash -ne "d127996c76615e431be810e9c8d2910dbe3dd400600c5c0c50276fc5a17a9705") { throw "upx.zip sha256 mismatch: $hash" }
+        Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+        choco install zip -y --no-progress
+    - name: Worktrees
+      shell: bash
+      run: |
+        test=$(git log -1 --format=%H --grep="^TEST: w32cuis: ExitProcess" HEAD)
+        git worktree add -q ../plain $test~1
+        git worktree add -q ../packed $test~1
+        git worktree add -q ../exitp $test
+        for d in plain packed exitp; do echo "$d: $(git -C ../$d log -1 --format='%h %s')"; done
+    - name: Build
+      shell: cmd
+      run: |
+        set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" arm64 >nul
+        if errorlevel 1 exit /b 1
+        set O=%GITHUB_WORKSPACE%\out
+        mkdir %O%\v1-packed %O%\v2-unpacked %O%\v3-exitprocess
+        rem v2: plain build, no UPX
+        cd ..\plain
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=OPENCL_ARM64 OPENCLDIR=%RUNNER_TEMP%\ocl\ > build.log 2>&1 || (type build.log & exit /b 1)
+        copy /y dnetc.exe %O%\v2-unpacked\ >nul
+        copy /y dnetc.com %O%\v2-unpacked\ >nul
+        rem v1: release zip with UPX, files taken from the zip as shipped
+        cd ..\packed
+        if not exist output mkdir output
+        echo UPX=%RUNNER_TEMP%\upx-5.3.0-win64> upxwrap.mak
+        echo !include makefile.vc>> upxwrap.mak
+        nmake -nologo -f upxwrap.mak PROCESSOR_ARCHITECTURE=OPENCL_ARM64 OPENCLDIR=%RUNNER_TEMP%\ocl\ makezip > build.log 2>&1 || (type build.log & exit /b 1)
+        unzip -o -q dnetc525-win64-arm64-opencl.zip dnetc.exe dnetc.com -d %O%\v1-packed
+        rem v3: dnetc.com from the TEST commit, with the packed dnetc.exe
+        cd ..\exitp
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=OPENCL_ARM64 OPENCLDIR=%RUNNER_TEMP%\ocl\ dnetc.com > build.log 2>&1 || (type build.log & exit /b 1)
+        copy /y dnetc.com %O%\v3-exitprocess\ >nul
+        copy /y %O%\v1-packed\dnetc.exe %O%\v3-exitprocess\ >nul
+        dir /s %O%
+    - name: Start each variant (no OpenCL driver here)
+      shell: cmd
+      run: |
+        cd out
+        for %%v in (v1-packed v2-unpacked v3-exitprocess) do (
+          pushd %%v
+          copy /y %RUNNER_TEMP%\ocl\bin\OpenCL.dll . >nul
+          dnetc.com -help > help.txt 2>&1 < nul
+          call echo %%v: dnetc.com -help -^> exit code %%ERRORLEVEL%%
+          del OpenCL.dll help.txt
+          popd
+        )
+    - name: Checksums
+      shell: bash
+      run: cd out && find . -type f | sort | xargs sha256sum
+    - uses: actions/upload-artifact@v4
+      with:
+        name: dnetc-com-variants
+        path: out/
