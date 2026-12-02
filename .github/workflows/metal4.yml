@@ -8,6 +8,12 @@ on:
   push:
     branches: [ muladd-probe-ci ]
     paths: [ 'metal4/**', 'probe4/kernels/**', 'metal/metal_slices.py', '.github/workflows/metal4.yml' ]
+  workflow_dispatch:
+    inputs:
+      runners:
+        description: 'JSON list of {os, xcode} entries to run (empty = all)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -17,13 +23,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: macos-26, xcode: default }
-          - { os: macos-26, xcode: newest }
-          - { os: macos-15, xcode: default }
-          # metal-tt does not need Apple Silicon; the Intel runners are a fallback when arm64 ones are scarce
-          - { os: macos-15-intel, xcode: default }
-          - { os: macos-15-intel, xcode: newest }
+        # metal-tt does not need Apple Silicon; the Intel runners are a fallback when arm64 ones are scarce.
+        # Xcode 27 needs macOS 26.6 or later, so only the macos-26 runners can have it.
+        include: ${{ fromJSON(inputs.runners || '[{"os":"macos-26","xcode":"default"},{"os":"macos-26","xcode":"newest"},{"os":"macos-15","xcode":"default"},{"os":"macos-15-intel","xcode":"default"},{"os":"macos-15-intel","xcode":"newest"},{"os":"macos-26-intel","xcode":"default"},{"os":"macos-26-intel","xcode":"newest"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
 
