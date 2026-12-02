@@ -7,7 +7,7 @@ name: muladd-probe
 on:
   push:
     branches: [ muladd-probe-ci ]
-    paths-ignore: [ 'metal4/**', '.github/workflows/metal4.yml' ]
+    paths-ignore: [ 'metal4/**', '.github/workflows/metal4.yml', '.github/workflows/metal4arch.yml' ]
 
 permissions:
   contents: read
