@@ -1,8 +1,8 @@
 name: qcom-rotl test builds
 
 # Test branch only, not for merge. Release-form ARM64 OpenCL clients for a
-# Qualcomm Device Cloud comparison: "old" = master + PR 64 + PR 62 (HEAD~2),
-# "new" = the same + the Qualcomm rotate change (HEAD~1). The runners have no
+# Qualcomm Device Cloud comparison: "old" = master + PR 64 + PR 62,
+# "new" = the same + the Qualcomm rotate change (found by its subject). The runners have no
 # GPU, so the clients are only started (-gpuinfo). No work is fetched.
 on:
   push:
@@ -28,17 +28,19 @@ jobs:
     - name: Packages
       run: |
         apt-get update -qq
-        apt-get install -y -qq build-essential git ca-certificates ocl-icd-opencl-dev binutils > /dev/null
+        apt-get install -y -qq build-essential git ca-certificates ocl-icd-opencl-dev binutils bc file > /dev/null
     - uses: actions/checkout@v4
       with:
         fetch-depth: 0
     - name: Build the ${{ matrix.variant }} client
       shell: bash
+      env:
+        SHELL: /bin/sh
       run: |
         set -e
         git config --global --add safe.directory "$GITHUB_WORKSPACE"
         git config --global --add safe.directory '*'
-        if [ "${{ matrix.variant }}" = old ]; then sha=$(git rev-parse HEAD~2); else sha=$(git rev-parse HEAD~1); fi
+        new=$(git log -1 --format=%H --grep="^OpenCL: rotate with shifts on Qualcomm" HEAD); if [ "${{ matrix.variant }}" = old ]; then sha=$(git rev-parse $new~1); else sha=$new; fi
         git log -1 --format='building %H %s' $sha
         git worktree add -q ../src $sha
         mkdir -p ../tools && : > ../tools/upload.sh
@@ -96,7 +98,7 @@ jobs:
     - name: Worktree for the ${{ matrix.variant }} client
       shell: bash
       run: |
-        if [ "${{ matrix.variant }}" = old ]; then sha=$(git rev-parse HEAD~2); else sha=$(git rev-parse HEAD~1); fi
+        new=$(git log -1 --format=%H --grep="^OpenCL: rotate with shifts on Qualcomm" HEAD); if [ "${{ matrix.variant }}" = old ]; then sha=$(git rev-parse $new~1); else sha=$new; fi
         git log -1 --format='building %H %s' $sha
         git worktree add -q ../src $sha
         mkdir -p out
