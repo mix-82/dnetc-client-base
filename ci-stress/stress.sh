@@ -15,9 +15,19 @@ SUM="$OUT/summary.txt"
   grep -a -i -E "processor name|detected as|features|identification" "$OUT/cpuinfo.txt" | tr -d '\r' | head -6
   "$B" -version 2>&1 | tr -d '\r' | head -2
 } > "$SUM"
+# 30-minute limit per core; macOS has no timeout command, so perl's alarm (kept across exec) stands in there
+limit()
+{
+  if command -v timeout > /dev/null
+  then
+    timeout 1800 "$@"
+  else
+    perl -e 'alarm 1800; exec @ARGV or exit 127' -- "$@"
+  fi
+}
 for n in $(seq 0 24)
 do
-  timeout 1800 "$B" -l "$OUT/core$n.txt" -stress rc5-72 $n > "$OUT/core$n-console.txt" 2>&1 < /dev/null
+  limit "$B" -l "$OUT/core$n.txt" -stress rc5-72 $n > "$OUT/core$n-console.txt" 2>&1 < /dev/null
   rc=$?
   c=$(tr -d '\r' < "$OUT/core$n-console.txt")
   if echo "$c" | grep -q "doesn't exist"
