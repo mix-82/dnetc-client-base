@@ -131,6 +131,19 @@ jobs:
         cp "$(cygpath -u "$RUNNER_TEMP")/ocl/bin/OpenCL.dll" .
         ./dnetc.exe -gpuinfo || true
         sha256sum ../out/*.zip
+    - name: The console wrapper dnetc.com from a batch file, output redirected
+      shell: cmd
+      run: |
+        cd run
+        echo @echo off> t.cmd
+        echo dnetc.com -l wrap-log.txt -gpuinfo ^> wrap-console.txt 2^>^&1 ^< nul>> t.cmd
+        echo echo exit code %%ERRORLEVEL%%>> t.cmd
+        type t.cmd
+        call t.cmd
+        echo --- console
+        type wrap-console.txt
+        echo --- log
+        type wrap-log.txt
     - uses: actions/upload-artifact@v4
       with:
         name: windows-arm64-${{ matrix.variant }}
