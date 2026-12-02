@@ -1,0 +1,51 @@
+name: metal4
+
+# Offline Apple GPU code for probe 4's kernels: every multiply-add pattern and ROUND1_OPT on/off, for every
+# GPU target metal-tt knows, and which targets share code and encoding (metal4/run4.sh, metal4/analyze4.py).
+# No GPU needed.
+
+on:
+  push:
+    branches: [ muladd-probe-ci ]
+    paths: [ 'metal4/**', 'probe4/kernels/**', 'metal/metal_slices.py', '.github/workflows/metal4.yml' ]
+
+permissions:
+  contents: read
+
+jobs:
+  metal-tt:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, xcode: default }
+          - { os: macos-26, xcode: newest }
+          - { os: macos-15, xcode: default }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Pick the Xcode
+      run: |
+        ls -d /Applications/Xcode*.app || true
+        echo "default: $(xcode-select -p)"
+        if [ "${{ matrix.xcode }}" = newest ]; then
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$X/Contents/Developer" >> "$GITHUB_ENV"
+          echo "using $X"
+        fi
+
+    - name: Build the kernels for every GPU target and compare them
+      run: bash metal4/run4.sh metal4-out
+
+    - name: Upload results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: metal4-${{ matrix.os }}-${{ matrix.xcode }}
+        path: |
+          metal4-out/
+          !metal4-out/applegpu/
+        if-no-files-found: warn
