@@ -1,9 +1,12 @@
 name: metal4-archmap
 
 # Which Apple GPU architecture name is which Mach-O subtype and code family (metal4/archmap.sh). No GPU needed.
-# Started by hand only.
+# Runs when this file changes (a workflow_dispatch-only file would have to be on the default branch).
 
 on:
+  push:
+    branches: [ muladd-probe-ci ]
+    paths: [ '.github/workflows/metal4arch.yml' ]
   workflow_dispatch:
 
 permissions:
