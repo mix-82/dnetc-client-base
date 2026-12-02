@@ -1304,5 +1304,6 @@ int main(void)
     #error What's up doc?
     #endif
   }
+  ExitProcess(dwExitCode); /* TEST: exit explicitly instead of returning from the entry point */
   return (int)dwExitCode;
 }
