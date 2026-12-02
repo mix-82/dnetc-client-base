@@ -40,6 +40,41 @@ jobs:
     - name: Run on any OpenCL device
       run: PROBE_DEVICE_TYPE=all ./muladd_probe 20 5 || echo "exit code $?"
 
+  build4:
+    # Probe 4 (folder probe4/, the package as sent to testers): same checks as above.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-15, macos-26, macos-15-intel ]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: probe4
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: System
+      run: |
+        sw_vers
+        sysctl -n machdep.cpu.brand_string
+        cc --version
+
+    - name: Files as listed in SHA256SUMS (as the agent handoff checks them)
+      run: shasum -a 256 -c SHA256SUMS
+
+    - name: Build as the README says
+      run: cc -O2 -o muladd_probe muladd_probe.c -framework OpenCL
+
+    - name: Build with warnings on
+      run: cc -O2 -Wall -Wextra -o muladd_probe_w muladd_probe.c -framework OpenCL
+
+    - name: Run as a tester would (GPU devices only)
+      run: ./muladd_probe 20 5 || echo "exit code $?"
+
+    - name: Run on any OpenCL device
+      run: PROBE_DEVICE_TYPE=all ./muladd_probe 20 5 || echo "exit code $?"
+
   metal-tt:
     # Offline Apple GPU code for the kernels with and without the multiply-add path (no GPU needed).
     # Xcode 16 on macos-15 knows the GPU families up to the M4 generation, Xcode 26 adds the M5.
