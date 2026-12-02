@@ -20,7 +20,7 @@ jobs:
   linux:
     strategy:
       matrix:
-        variant: [old, new]
+        variant: [old, new, new2]
     runs-on: ubuntu-24.04-arm
     container: debian:bookworm
     timeout-minutes: 30
@@ -40,7 +40,7 @@ jobs:
         set -e
         git config --global --add safe.directory "$GITHUB_WORKSPACE"
         git config --global --add safe.directory '*'
-        new=$(git log -1 --format=%H --grep="^OpenCL: rotate with shifts on Qualcomm" HEAD); if [ "${{ matrix.variant }}" = old ]; then sha=$(git rev-parse $new~1); else sha=$new; fi
+        new=$(git log -1 --format=%H --grep="^OpenCL: rotate with shifts on Qualcomm" HEAD); new2=$(git log -1 --format=%H --grep="^OpenCL: mask the Qualcomm rotate amounts" HEAD); case "${{ matrix.variant }}" in old) sha=$(git rev-parse $new~1);; new) sha=$new;; new2) sha=$new2;; esac
         git log -1 --format='building %H %s' $sha
         git worktree add -q ../src $sha
         mkdir -p ../tools && : > ../tools/upload.sh
@@ -63,7 +63,7 @@ jobs:
   windows:
     strategy:
       matrix:
-        variant: [old, new]
+        variant: [old, new, new2]
     runs-on: windows-11-arm
     timeout-minutes: 40
     steps:
@@ -98,7 +98,7 @@ jobs:
     - name: Worktree for the ${{ matrix.variant }} client
       shell: bash
       run: |
-        new=$(git log -1 --format=%H --grep="^OpenCL: rotate with shifts on Qualcomm" HEAD); if [ "${{ matrix.variant }}" = old ]; then sha=$(git rev-parse $new~1); else sha=$new; fi
+        new=$(git log -1 --format=%H --grep="^OpenCL: rotate with shifts on Qualcomm" HEAD); new2=$(git log -1 --format=%H --grep="^OpenCL: mask the Qualcomm rotate amounts" HEAD); case "${{ matrix.variant }}" in old) sha=$(git rev-parse $new~1);; new) sha=$new;; new2) sha=$new2;; esac
         git log -1 --format='building %H %s' $sha
         git worktree add -q ../src $sha
         mkdir -p out
