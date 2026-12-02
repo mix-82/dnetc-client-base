@@ -21,6 +21,9 @@ jobs:
           - { os: macos-26, xcode: default }
           - { os: macos-26, xcode: newest }
           - { os: macos-15, xcode: default }
+          # metal-tt does not need Apple Silicon; the Intel runners are a fallback when arm64 ones are scarce
+          - { os: macos-15-intel, xcode: default }
+          - { os: macos-15-intel, xcode: newest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
 
