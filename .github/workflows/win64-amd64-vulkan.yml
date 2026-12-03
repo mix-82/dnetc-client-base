@@ -2,7 +2,7 @@ name: Windows amd64 Vulkan CI
 
 on:
   push:
-    branches: [ "ci-vulkan-client" ]
+    branches: [ "vulkan-testing" ]
 
 jobs:
   build:
