@@ -416,9 +416,39 @@ static void kernel_info(variant_t *x)
     fmt = "ELF";
   else if (bsize >= 4 && b[0] == 'M' && b[1] == 'T' && b[2] == 'L' && b[3] == 'B')
     fmt = "Metal library";
+  else if (bsize >= 8 && memcmp(b, "bplist00", 8) == 0)
+    fmt = "binary property list";
   else if (bsize >= 2 && b[0] == '/' && b[1] == '/')
     fmt = "text";
   printf("  %-26s binary: %zu bytes, starts %s, fnv1a64 %016llx, %s\n", "", bsize, head, h, fmt);
+  // a small property list holds names, not code: print its text strings (runs of 4 or more printable bytes)
+  if (bsize <= 4096 && bsize >= 8 && memcmp(b, "bplist00", 8) == 0)
+  {
+    char strs[1024] = {0};
+    size_t used = 0;
+    size_t run = 0;
+    for (size_t k = 8; k <= bsize; k++)
+    {
+      if (k < bsize && b[k] >= 0x20 && b[k] < 0x7f)
+      {
+        run++;
+        continue;
+      }
+      if (run >= 4 && used + run + 3 < sizeof(strs))
+      {
+        if (used > 0)
+        {
+          strs[used++] = ' ';
+          strs[used++] = '|';
+          strs[used++] = ' ';
+        }
+        memcpy(strs + used, b + k - run, run);
+        used += run;
+      }
+      run = 0;
+    }
+    printf("  %-26s binary: strings: %s\n", "", strs);
+  }
   // Apple GPU Mach-O images anywhere in it: thin header (magic cffaedfe, cputype 13 00 00 01, subtype after it)
   int found = 0;
   for (size_t k = 0; k + 12 <= bsize && found < 4; k++)
