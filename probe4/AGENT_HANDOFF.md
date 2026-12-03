@@ -79,6 +79,8 @@ For `result1.txt`, and `result2.txt` if there is one:
 
 - The file ends with the results table (36 rows, one per variant) and the paragraph that starts
   `"vs current" is the median`.
+- Under each variant in `building and sizing:` there is a `kernel:` line and one or more `binary:` lines
+  (driver details and a fingerprint of the compiled kernel). They are expected; do not interpret them.
 - The line `one launch by the event timestamps / by the host clock` may show a small number such as
   0.023 followed by a note that the host clock is used. That is expected on Apple GPUs; it is not an error.
 

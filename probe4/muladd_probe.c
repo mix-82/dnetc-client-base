@@ -32,12 +32,16 @@
 // A second build of the 1-pipe "current" kernel shows the noise.
 // Every variant is checked first: the three known-answer cases of the client's self test with one work
 // item each, then one full-size launch that must find a planted key at the right position.
+// It also prints the Mac model and macOS version, the device's compute units, and for every variant what the
+// driver reports about the kernel (largest work-group size, SIMD multiple, private and local memory) and a
+// fingerprint of the program binary (size, first bytes, hash, format, Apple GPU subtype if one is inside).
 // Then every round launches each variant once, in an order that rotates from round to round, and the
 // median rate of each variant is printed beside its ratio to "current".
 
 #ifdef __APPLE__
   #define CL_SILENCE_DEPRECATION
   #include <OpenCL/opencl.h>
+  #include <sys/sysctl.h>
 #else
   #define CL_TARGET_OPENCL_VERSION 120
   #include <CL/cl.h>
@@ -357,6 +361,79 @@ static char *slurp(const char *path)
   return s;
 }
 
+// What the driver says about a built kernel, and a fingerprint of the program binary it returns: size, first
+// bytes, FNV-1a 64-bit hash, the format if the first bytes show it, and the subtype of any Apple GPU Mach-O
+// image inside (cputype 0x01000013). Nothing is written to disk.
+static void kernel_info(variant_t *x)
+{
+  size_t wg = 0;
+  size_t mult = 0;
+  cl_ulong priv = 0;
+  cl_ulong loc = 0;
+  clGetKernelWorkGroupInfo(x->kern, dev, CL_KERNEL_WORK_GROUP_SIZE, sizeof(wg), &wg, NULL);
+  clGetKernelWorkGroupInfo(x->kern, dev, CL_KERNEL_PREFERRED_WORK_GROUP_SIZE_MULTIPLE, sizeof(mult), &mult, NULL);
+  clGetKernelWorkGroupInfo(x->kern, dev, CL_KERNEL_PRIVATE_MEM_SIZE, sizeof(priv), &priv, NULL);
+  clGetKernelWorkGroupInfo(x->kern, dev, CL_KERNEL_LOCAL_MEM_SIZE, sizeof(loc), &loc, NULL);
+  printf("  %-26s kernel: work-group max %zu, multiple %zu, private %llu bytes, local %llu bytes\n",
+         "", wg, mult, (unsigned long long)priv, (unsigned long long)loc);
+
+  size_t bsize = 0;
+  if (clGetProgramInfo(x->prog, CL_PROGRAM_BINARY_SIZES, sizeof(bsize), &bsize, NULL) != CL_SUCCESS || bsize == 0)
+  {
+    printf("  %-26s binary: none returned\n", "");
+    return;
+  }
+  unsigned char *b = malloc(bsize);
+  if (!b)
+    return;
+  unsigned char *bp[1];
+  bp[0] = b;
+  if (clGetProgramInfo(x->prog, CL_PROGRAM_BINARIES, sizeof(bp), bp, NULL) != CL_SUCCESS)
+  {
+    printf("  %-26s binary: %zu bytes, could not be read\n", "", bsize);
+    free(b);
+    return;
+  }
+  unsigned long long h = 0xcbf29ce484222325ULL;
+  for (size_t k = 0; k < bsize; k++)
+  {
+    h ^= b[k];
+    h *= 0x100000001b3ULL;
+  }
+  char head[40] = {0};
+  for (size_t k = 0; k < 16 && k < bsize; k++)
+    snprintf(head + 2 * k, 3, "%02x", b[k]);
+  const char *fmt = "unknown format";
+  if (bsize >= 4 && b[0] == 0xcf && b[1] == 0xfa && b[2] == 0xed && b[3] == 0xfe)
+    fmt = "Mach-O 64-bit";
+  else if (bsize >= 4 && b[0] == 0xca && b[1] == 0xfe && b[2] == 0xba && b[3] == 0xbe)
+    fmt = "fat Mach-O";
+  else if (bsize >= 4 && b[0] == 0xde && b[1] == 0xc0 && b[2] == 0x17 && b[3] == 0x0b)
+    fmt = "LLVM bitcode wrapper";
+  else if (bsize >= 4 && b[0] == 'B' && b[1] == 'C' && b[2] == 0xc0 && b[3] == 0xde)
+    fmt = "LLVM bitcode";
+  else if (bsize >= 4 && b[0] == 0x7f && b[1] == 'E' && b[2] == 'L' && b[3] == 'F')
+    fmt = "ELF";
+  else if (bsize >= 4 && b[0] == 'M' && b[1] == 'T' && b[2] == 'L' && b[3] == 'B')
+    fmt = "Metal library";
+  else if (bsize >= 2 && b[0] == '/' && b[1] == '/')
+    fmt = "text";
+  printf("  %-26s binary: %zu bytes, starts %s, fnv1a64 %016llx, %s\n", "", bsize, head, h, fmt);
+  // Apple GPU Mach-O images anywhere in it: thin header (magic cffaedfe, cputype 13 00 00 01, subtype after it)
+  int found = 0;
+  for (size_t k = 0; k + 12 <= bsize && found < 4; k++)
+  {
+    if (b[k] == 0xcf && b[k + 1] == 0xfa && b[k + 2] == 0xed && b[k + 3] == 0xfe &&
+        b[k + 4] == 0x13 && b[k + 5] == 0x00 && b[k + 6] == 0x00 && b[k + 7] == 0x01)
+    {
+      unsigned sub = b[k + 8] | (b[k + 9] << 8) | (b[k + 10] << 16) | ((unsigned)b[k + 11] << 24);
+      printf("  %-26s binary: Apple GPU Mach-O image at offset %zu, subtype %#x\n", "", k, sub);
+      found++;
+    }
+  }
+  free(b);
+}
+
 int main(int argc, char **argv)
 {
   int rounds = 300;
@@ -371,10 +448,24 @@ int main(int argc, char **argv)
     return 2;
   }
   setvbuf(stdout, NULL, _IOLBF, 0);
-  printf("muladd_probe 4 (proposed ADD2/ADD3 kernels; multiply-add patterns and ROUND1_OPT on/off)\n");
+  printf("muladd_probe 4.1 (proposed ADD2/ADD3 kernels; multiply-add patterns and ROUND1_OPT on/off)\n");
   struct utsname un;
   if (uname(&un) == 0)
     printf("system: %s %s %s\n", un.sysname, un.release, un.machine);
+#ifdef __APPLE__
+  {
+    char model[64] = {0};
+    char osver[32] = {0};
+    char osbuild[32] = {0};
+    size_t len = sizeof(model) - 1;
+    sysctlbyname("hw.model", model, &len, NULL, 0);
+    len = sizeof(osver) - 1;
+    sysctlbyname("kern.osproductversion", osver, &len, NULL, 0);
+    len = sizeof(osbuild) - 1;
+    sysctlbyname("kern.osversion", osbuild, &len, NULL, 0);
+    printf("mac: model %s, macOS %s (%s)\n", model, osver, osbuild);
+  }
+#endif
 
   // the first GPU, or the PROBE_DEVICE-th
   int want = 0;
@@ -421,6 +512,13 @@ int main(int argc, char **argv)
   clGetDeviceInfo(dev, CL_DEVICE_VERSION, sizeof(dver), dver, NULL);
   clGetDeviceInfo(dev, CL_DRIVER_VERSION, sizeof(drv), drv, NULL);
   printf("platform: %s\ndevice: %s (%s), %s, driver %s\n", pname, dname, dvendor, dver, drv);
+  cl_uint cus = 0;
+  cl_uint mhz = 0;
+  size_t dwg = 0;
+  clGetDeviceInfo(dev, CL_DEVICE_MAX_COMPUTE_UNITS, sizeof(cus), &cus, NULL);
+  clGetDeviceInfo(dev, CL_DEVICE_MAX_CLOCK_FREQUENCY, sizeof(mhz), &mhz, NULL);
+  clGetDeviceInfo(dev, CL_DEVICE_MAX_WORK_GROUP_SIZE, sizeof(dwg), &dwg, NULL);
+  printf("compute units: %u, max clock %u MHz, max work-group size %zu\n", cus, mhz, dwg);
 
   // the chip generation as the client's GetAppleComputeCapability() takes it from the device name
   int apple_m = 0;
@@ -556,6 +654,7 @@ int main(int argc, char **argv)
     v[i].ok = 1;
     printf("  %-26s %s \"%s\": built in %.2f s, %zu work items (%zu keys) per launch\n",
            v[i].label, v[i].file, opts, btime, items, items * (size_t)v[i].pipes);
+    kernel_info(&v[i]);
   }
 
   if (clock_ratio_n > 0)

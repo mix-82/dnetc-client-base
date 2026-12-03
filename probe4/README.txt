@@ -10,7 +10,9 @@ multiply-adds, and the ROUND1 optimisation on and off. The answer decides whethe
 multiply-add path, in which kernels, and whether the ROUND1 setting for Apple is right.
 
 It runs the RC5-72 kernels on fixed test keys only. It needs no network, writes no files and does no
-project work.
+project work. Besides the timings it prints the Mac model, the macOS version, the GPU's core count and
+what the GPU driver reports about each compiled kernel, so that results from different Macs can be told
+apart.
 
 What you need
 -------------
