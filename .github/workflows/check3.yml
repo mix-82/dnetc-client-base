@@ -1,0 +1,75 @@
+name: check3
+
+# One-off builds of check3 for Windows ARM64 and Linux ARM64, packaged for the Qualcomm Device Cloud. The runners
+# have no GPU: the Windows build is only started to show that it loads, the Linux build runs on PoCL (CPU).
+
+on:
+  push:
+    branches: [ qcom-check3-ci ]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+    - name: OpenCL headers
+      shell: bash
+      run: git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-Headers "$RUNNER_TEMP/OpenCL-Headers"
+    - name: Build
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" arm64
+        cd check3
+        cl /nologo /O2 /W3 /I "%RUNNER_TEMP%\OpenCL-Headers" check3.c /Fe:check3.exe
+    - name: Start it (no GPU here)
+      shell: bash
+      run: cd check3 && { ./check3.exe probe.cl; echo "exit code $?"; }
+    - name: Package
+      shell: bash
+      run: |
+        mkdir check3-win-arm64
+        cp check3/check3.exe check3/probe.cl check3/run.cmd check3/README.txt check3-win-arm64/
+        7z a check3-win-arm64.zip check3-win-arm64
+        sha256sum check3-win-arm64/* check3-win-arm64.zip
+    - uses: actions/upload-artifact@v4
+      with:
+        name: check3-win-arm64
+        path: check3-win-arm64.zip
+
+  linux-arm64:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+    - name: OpenCL headers
+      run: git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-Headers "$RUNNER_TEMP/OpenCL-Headers"
+    - name: Build
+      run: |
+        gcc --version | head -1
+        ldd --version | head -1
+        cd check3
+        gcc -O2 -Wall -Wextra -I "$RUNNER_TEMP/OpenCL-Headers" -o check3 check3.c -ldl
+    - name: Run it on PoCL (CPU device)
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q pocl-opencl-icd ocl-icd-libopencl1
+        cd check3 && ./check3 probe.cl any
+    - name: Package
+      run: |
+        mkdir -p pkg/check3-linux-arm64
+        cp check3/check3 check3/probe.cl check3/README.txt pkg/check3-linux-arm64/
+        cd pkg
+        tar czf check3-linux-arm64.tar.gz check3-linux-arm64
+        cp ../check3/run.sh ../check3/README.txt .
+        zip -9 ../check3-qdc-linux-arm64.zip run.sh README.txt check3-linux-arm64.tar.gz
+        cd ..
+        sha256sum pkg/check3-linux-arm64/* check3-qdc-linux-arm64.zip
+    - uses: actions/upload-artifact@v4
+      with:
+        name: check3-qdc-linux-arm64
+        path: check3-qdc-linux-arm64.zip
