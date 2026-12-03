@@ -28,7 +28,7 @@ jobs:
         cl /nologo /O2 /W3 /I "%RUNNER_TEMP%\OpenCL-Headers" check3.c /Fe:check3.exe
     - name: Start it (no GPU here)
       shell: bash
-      run: cd check3 && { ./check3.exe probe.cl; echo "exit code $?"; }
+      run: cd check3 && { ./check3.exe probe.cl || echo "exit code $?"; }
     - name: Package
       shell: bash
       run: |
