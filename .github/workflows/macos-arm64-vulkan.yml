@@ -6,19 +6,37 @@ on:
 
 jobs:
   build:
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     strategy:
       fail-fast: false
       matrix:
-        os: [ macos-15, macos-26 ]
+        include:
+          - os: macos-15
+            driver: moltenvk
+          - os: macos-26
+            driver: moltenvk
+          - os: macos-26
+            driver: kosmickrisp
 
     runs-on: ${{ matrix.os }}
 
     steps:
     - uses: actions/checkout@v4
     - name: Install the Vulkan loader, headers and MoltenVK
+      if: matrix.driver == 'moltenvk'
       run: brew install vulkan-loader vulkan-headers molten-vk
+    # Homebrew's Mesa has KosmicKrisp on macOS 26 (it needs Metal 4). Mesa
+    # also brings MoltenVK and lavapipe, so the loader is told to use only
+    # KosmicKrisp.
+    - name: Install the Vulkan loader, headers and KosmicKrisp
+      if: matrix.driver == 'kosmickrisp'
+      run: |
+        brew install vulkan-loader vulkan-headers mesa
+        icd=$(find "$(brew --prefix mesa)" -name '*kosmickrisp*.json' | head -n 1)
+        test -n "$icd"
+        cat "$icd"
+        echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
     - name: configure
       env:
         SHELL: /bin/sh
@@ -28,7 +46,10 @@ jobs:
     # The runner is a virtual machine. Its "Apple Paravirtual device" is a
     # Metal GPU, so MoltenVK and the plain client work on it.
     - name: gpuinfo
-      run: ./dnetc -gpuinfo
+      run: ./dnetc -gpuinfo | tee gpuinfo.log
+    - name: check the driver
+      if: matrix.driver == 'kosmickrisp'
+      run: grep -i "kosmickrisp" gpuinfo.log
     # -test exits 0 even when it tested nothing, so look for the pass line.
     - name: test
       run: |
