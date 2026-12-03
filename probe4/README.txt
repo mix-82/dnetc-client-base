@@ -15,7 +15,7 @@ project work.
 What you need
 -------------
 A Mac with Apple Silicon and the command line tools (xcode-select --install, if "cc" is not there).
-Most useful: an M5 Mac (two runs). One run on an M1-M4 Mac is useful as a comparison.
+Most useful: an M5 Mac. One run on an M1-M4 Mac is useful as a comparison.
 
 How to run it
 -------------
@@ -23,16 +23,16 @@ In Terminal, in this folder:
 
   cc -O2 -o muladd_probe muladd_probe.c -framework OpenCL
   ./muladd_probe | tee result1.txt
-  ./muladd_probe | tee result2.txt
+  ./muladd_probe | tee result2.txt      (optional, if you have time)
 
-Each run takes about two minutes. After its checks it prints the expected time and then a line every
-30 rounds, so you can see it is working. Please leave the Mac otherwise idle while it runs, and on a
-laptop have it plugged in.
+Each run takes about two minutes; a second run shows whether the numbers repeat. After its checks it
+prints the expected time and then a line every 30 rounds, so you can see it is working. Please leave
+the Mac otherwise idle while it runs, and on a laptop have it plugged in.
 
 What to send back
 -----------------
-result1.txt and result2.txt, complete, and the Mac model with its GPU core count (for example
-"Mac Studio M5 Ultra, 80-core GPU").
+result1.txt (and result2.txt if you made a second run), complete, and the Mac model with its GPU core
+count (for example "Mac Studio M5 Ultra, 80-core GPU").
 
 If the compile prints warnings or an error, or the program stops early, please send that text too.
 

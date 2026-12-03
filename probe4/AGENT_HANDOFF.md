@@ -1,8 +1,8 @@
 # Handoff for an AI coding assistant: run muladd_probe 4 on this Mac
 
 You are helping the owner of this Mac run a short GPU measurement for the distributed.net RC5-72 OpenCL
-client. Your job is to build one C program, run it twice, check that the runs completed, and leave the
-complete output files for the owner to send back. Do not interpret or summarise the numbers for the
+client. Your job is to build one C program, run it (a second time if the owner wants), check that the runs
+completed, and leave the complete output files for the owner to send back. Do not interpret or summarise the numbers for the
 developers; they need the raw files.
 
 ## What the program does
@@ -19,7 +19,7 @@ only. It uses no network, writes no files (output goes to the terminal), and doe
   install (`xcode-select --install` opens a dialog the owner has to accept).
 - Do not upload, post or send the results anywhere. Leave the files for the owner.
 - Do not run other GPU-heavy programs at the same time, and ask the owner to keep the Mac idle and, on a
-  laptop, plugged in, until both runs are done.
+  laptop, plugged in, until the runs are done.
 - Keep the output files complete and unedited. Do not trim, reformat or re-run a single variant.
 
 ## Steps
@@ -52,10 +52,13 @@ only. It uses no network, writes no files (output goes to the terminal), and doe
    An empty `build.txt` is normal. Warnings are not fatal; keep them in `build.txt`. If the build fails,
    stop and give the owner `build.txt`.
 
-5. Run it twice, one after the other, from this folder (each run takes about two minutes; it prints a
-   progress line every 30 rounds):
+5. Run it from this folder (a run takes about two minutes; it prints a progress line every 30 rounds):
 
        ./muladd_probe | tee result1.txt
+
+   Then ask the owner whether to make a second run (another two minutes; it shows whether the numbers
+   repeat). If they agree, run it right after the first:
+
        ./muladd_probe | tee result2.txt
 
    Use a long enough timeout for your shell tool (at least 5 minutes per run), or run it in the
@@ -66,7 +69,7 @@ only. It uses no network, writes no files (output goes to the terminal), and doe
 
 ## Check that a run is complete
 
-For each of `result1.txt` and `result2.txt`:
+For `result1.txt`, and `result2.txt` if there is one:
 
 - The first line starts with `muladd_probe 4`.
 - The `device:` line names the Apple GPU, and `build options:` shows `-D APPLE_M=<n>`.
@@ -87,11 +90,11 @@ and tell the owner. Do not re-run with changes.
 These files, complete and unedited:
 
 - `result1.txt`
-- `result2.txt`
+- `result2.txt`, if you made a second run
 - `build.txt`
 - `system.txt`
 
-For example, put them in one archive:
+For example, put them in one archive (leave out `result2.txt` if there is none):
 
     zip probe4-results.zip result1.txt result2.txt build.txt system.txt
 
