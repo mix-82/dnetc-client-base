@@ -4,20 +4,21 @@ muladd_probe 4 - a two-minute test for Apple Silicon GPUs
 What it is for
 --------------
 The last probe showed that writing some of the RC5-72 kernels' adds as multiply-adds makes the M5 Ultra
-2 to 5% faster on the 1- and 2-pipe kernels, while M1, M1 Max and M3 Ultra get slower. This probe uses
-the kernels as they are now proposed for the client and tries several patterns: which adds become
-multiply-adds, and the ROUND1 optimisation on and off. The answer decides whether Apple M5 gets the
-multiply-add path, in which kernels, and whether the ROUND1 setting for Apple is right.
+2 to 5% faster on the 1- and 2-pipe kernels and a Mac mini M6 about 15% faster on its fastest kernel,
+while M1, M1 Max and M3 Ultra get slower. This probe uses the kernels as they are now proposed for the
+client and tries several patterns: which adds become multiply-adds, and the ROUND1 optimisation on and
+off. The answer decides whether Apple M5 and later get the multiply-add path, in which kernels, and
+whether the ROUND1 setting for Apple is right.
 
 It runs the RC5-72 kernels on fixed test keys only. It needs no network, writes no files and does no
-project work. Besides the timings it prints the Mac model, the macOS version, the GPU's core count and
-what the GPU driver reports about each compiled kernel, so that results from different Macs can be told
-apart.
+project work. Besides the timings it prints the Mac model, the macOS version, the GPU's compute-unit
+count and what the GPU driver reports about each compiled kernel, so that results from different Macs
+can be told apart.
 
 What you need
 -------------
 A Mac with Apple Silicon and the command line tools (xcode-select --install, if "cc" is not there).
-Most useful: an M5 Mac. One run on an M1-M4 Mac is useful as a comparison.
+Most useful: an M5 or M6 Mac. One run on an M1-M4 Mac is useful as a comparison.
 
 How to run it
 -------------

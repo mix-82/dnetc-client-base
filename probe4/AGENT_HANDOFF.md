@@ -1,9 +1,9 @@
 # Handoff for an AI coding assistant: run muladd_probe 4 on this Mac
 
 You are helping the owner of this Mac run a short GPU measurement for the distributed.net RC5-72 OpenCL
-client. Your job is to build one C program, run it (a second time if the owner wants), check that the runs
-completed, and leave the complete output files for the owner to send back. Do not interpret or summarise the numbers for the
-developers; they need the raw files.
+client. Your job is to build one C program, run it (a second time if the owner wants), check that the
+runs completed, and leave the complete output files for the owner to send back. Do not interpret or
+summarise the numbers for the developers; they need the raw files.
 
 ## What the program does
 
