@@ -42,7 +42,7 @@ typedef struct
   bool              active;          // meets the client's requirements
   int               clientDeviceNo;  // client GPU index (for logs)
   VkPhysicalDevice  physDevice;
-  u32               queueFamily;     // first queue family with compute
+  u32               queueFamily;     // queue family used for compute
   u32               apiVersion;
   u32               vendorID;        // PCI vendor id
   u32               deviceID;        // PCI device id
