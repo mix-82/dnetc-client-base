@@ -198,7 +198,8 @@ static bool DescribeDevice(VkPhysicalDevice phys, vk_context_t *cont)
     memcpy(cont->deviceLUID, ident.deviceLUID, VK_LUID_SIZE);
   }
 
-  // First queue family that can run compute work.
+  // Queue family for the compute work: one without graphics if the device
+  // has one, otherwise the first that can run compute work.
   u32 familyCount = 0;
   bool found = false;
 
@@ -210,6 +211,15 @@ static bool DescribeDevice(VkPhysicalDevice phys, vk_context_t *cont)
     if (families != NULL)
     {
       vkGetPhysicalDeviceQueueFamilyProperties(phys, &familyCount, families);
+      for (u32 i = 0; i < familyCount && !found; i++)
+      {
+        if ((families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0 && families[i].queueCount != 0 &&
+            (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0)
+        {
+          cont->queueFamily = i;
+          found = true;
+        }
+      }
       for (u32 i = 0; i < familyCount && !found; i++)
       {
         if ((families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0 && families[i].queueCount != 0)
