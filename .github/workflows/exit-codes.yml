@@ -7,7 +7,7 @@ name: Exit code tests (EXPERIMENT, not for merge)
 
 on:
   push:
-    branches: [ "ci-exit-codes" ]
+    branches: [ "ci-exit-codes", "ci-exit-codes-master", "ci-exit-codes-fix" ]
 
 env:
   ISPC_VERSION: "1.32.0"
@@ -30,7 +30,7 @@ jobs:
             make: make -j4
             info: -cpuinfo
             packet: 1
-            broken: yes
+            faults: yes
           - label: linux-x86
             runner: ubuntu-latest
             packages: yasm nasm gcc-multilib g++-multilib
@@ -45,6 +45,7 @@ jobs:
             make: make -j4
             info: -cpuinfo
             packet: 1
+            faults: yes
           - label: linux-amd64-opencl-no-device
             runner: ubuntu-latest
             packages: ocl-icd-opencl-dev pocl-opencl-icd
@@ -58,6 +59,7 @@ jobs:
             make: make -j4
             info: -gpuinfo
             shim: yes
+            faults: yes
     steps:
     - uses: actions/checkout@v4
     - name: Install dependencies
@@ -93,13 +95,20 @@ jobs:
         fi
         SLOW=1 PACKET=${{ matrix.packet }} OTHERS=1 TRIM=1 INFO=${{ matrix.info }} \
           sh tools/exit-codes/exitcodes.sh ./dnetc ${{ matrix.label }} ci-out
-    - name: Same tests with one test vector changed
-      if: matrix.broken == 'yes'
+    - name: Fault builds (wrong test vector and stress check; failing core table)
+      if: matrix.faults == 'yes'
       run: |
-        sed -i '28s/0x562D285A/0x562D285B/' common/selftest.cpp
-        git diff --stat
-        ${{ matrix.make }}
-        TRIM=1 INFO=${{ matrix.info }} sh tools/exit-codes/exitcodes.sh ./dnetc ${{ matrix.label }}-broken-vector ci-out
+        if [ "${{ matrix.shim }}" = yes ]
+        then
+          export WRAP="unshare -rn env LD_PRELOAD=$PWD/tools/exit-codes/oclshim.so OCLSHIM_ALLTYPES=1"
+        fi
+        for v in broken coresfail
+        do
+          rm -rf ../fault-$v
+          cp -a . ../fault-$v
+          ( cd ../fault-$v && sh tools/exit-codes/fault-edit.sh $v && ${{ matrix.make }} > fault-make.txt 2>&1 ) || { tail -40 ../fault-$v/fault-make.txt; exit 1; }
+          ONLY=$v TRIM=1 INFO=${{ matrix.info }} sh tools/exit-codes/exitcodes.sh ../fault-$v/dnetc ${{ matrix.label }}-$v ci-out
+        done
     - name: Results
       if: always()
       run: cat ci-out/*.tsv || true
@@ -179,7 +188,7 @@ jobs:
     - name: Exit code tests
       run: |
         ./dnetc -cpuinfo | head -20
-        SLOW=1 OTHERS=1 TRIM=1 sh tools/exit-codes/exitcodes.sh ./dnetc ${{ matrix.label }}-qemu ci-out
+        STRESS=0 SLOW=1 OTHERS=1 TRIM=1 sh tools/exit-codes/exitcodes.sh ./dnetc ${{ matrix.label }}-qemu ci-out
     - name: Results
       if: always()
       run: cat ci-out/*.tsv || true
@@ -219,6 +228,15 @@ jobs:
         file dnetc
     - name: Exit code tests
       run: SLOW=1 PACKET=1 OTHERS=1 TRIM=1 sh tools/exit-codes/exitcodes.sh ./dnetc ${{ matrix.label }} ci-out
+    - name: Fault builds (wrong test vector and stress check; failing core table)
+      run: |
+        for v in broken coresfail
+        do
+          rm -rf ../fault-$v
+          cp -a . ../fault-$v
+          ( cd ../fault-$v && sh tools/exit-codes/fault-edit.sh $v && make -j4 > fault-make.txt 2>&1 ) || { tail -40 ../fault-$v/fault-make.txt; exit 1; }
+          ONLY=$v TRIM=1 sh tools/exit-codes/exitcodes.sh ../fault-$v/dnetc ${{ matrix.label }}-$v ci-out
+        done
     - name: Results
       if: always()
       run: cat ci-out/*.tsv || true
@@ -284,6 +302,36 @@ jobs:
           STOP=shutdown SKIPCONFIG=1 SLOW=1 PACKET=1 OTHERS=1 TRIM=1 CAP=120 \
           KILLALL="taskkill //F //IM dnetc.exe //IM dnetc.com" \
           sh tools/exit-codes/exitcodes.sh ./dnetc.com ${{ matrix.label }}-com ci-out
+    - name: Fault trees (wrong test vector and stress check; failing core table)
+      shell: bash
+      run: |
+        for v in broken coresfail
+        do
+          rm -rf ../fault-$v
+          cp -a . ../fault-$v
+          ( cd ../fault-$v && rm -f dnetc.exe dnetc.com && sh tools/exit-codes/fault-edit.sh $v )
+        done
+    - name: Fault builds
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.vcvars }} || exit /b 1
+        set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
+        for %%v in (broken coresfail) do (
+          pushd ..\fault-%%v
+          nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=${{ matrix.arch }} > fault-make.txt 2>&1
+          if not exist dnetc.exe ( type fault-make.txt & exit /b 1 )
+          popd
+        )
+    - name: Fault tests
+      shell: bash
+      run: |
+        for v in broken coresfail
+        do
+          ONLY=$v EXE=.com COMPANION=../fault-$v/dnetc.exe CMDCODE=1 STOP=shutdown TRIM=1 CAP=120 \
+            KILLALL="taskkill //F //IM dnetc.exe //IM dnetc.com" \
+            sh tools/exit-codes/exitcodes.sh ../fault-$v/dnetc.com ${{ matrix.label }}-$v-com ci-out
+        done
     - name: Results
       if: always()
       shell: bash

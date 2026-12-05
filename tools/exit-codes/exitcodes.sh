@@ -39,6 +39,12 @@
 #                 goes into a fifth column.
 #   CAP=300       seconds after which a case that has not finished is stopped
 #                 and recorded as "hung"
+#   STRESS=0      leave out "-stress rc5-72 0", which takes about 40 seconds on
+#                 a fast PC (use under emulation)
+#   ONLY=broken   only the -test/-stress cases, for a client built with a wrong
+#                 test vector and a broken stress check (expects 10)
+#   ONLY=coresfail only a few cases, for a client built so that "Unable to
+#                 initialize cores." happens at start-up (expects -1)
 #
 # Each client start is limited to about 20 MB of output (ulimit -f), because
 # "-config" without a terminal prints its menu in an endless loop. A client
@@ -235,6 +241,24 @@ noini()
 echo "== $LABEL: $BIN"
 echo "== client starts are prefixed with: ${WRAP:-(nothing)}"
 
+if [ "$ONLY" = broken ]
+then
+  simple "broken: -test rc5-72"          10  -test rc5-72
+  simple "broken: -stress rc5-72"        10  -stress rc5-72
+  simple "broken: -test rc5-72 0"        10  -test rc5-72 0
+  echo "results: $RES"
+  exit 0
+fi
+if [ "$ONLY" = coresfail ]
+then
+  simple "coresfail: $INFO"              -1  $INFO
+  simple "coresfail: -test rc5-72"       -1  -test rc5-72
+  simple "coresfail: run, -h 0:01"       -1  -runoffline -nodisk -h 0:01
+  simple "coresfail: -ini, no file name" 3   -ini
+  echo "results: $RES"
+  exit 0
+fi
+
 # --- information and mode requests ---
 simple "info ($INFO)"                    0   $INFO
 simple "-help"                           0   -help
@@ -255,8 +279,8 @@ simple "-update, offline"                0   -runoffline -update
 simple "-import, file missing"           0   -import nosuchfile.r72
 simple "-forceunlock, file missing"      0   -forceunlock nosuchfile.r72
 # with no file name the option is ignored and a normal run starts, so stop it
-timed  "-import, no file name"           "3 (read)" 5 TERM -runoffline -nodisk -import
-timed  "-forceunlock, no file name"      "3 (read)" 5 TERM -runoffline -nodisk -forceunlock
+timed  "-import, no file name"           1   5 TERM -runoffline -nodisk -import
+timed  "-forceunlock, no file name"      1   5 TERM -runoffline -nodisk -forceunlock
 
 # --- command line errors ---
 LONG=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -271,6 +295,11 @@ simple "-bench, core does not exist"     3   -bench rc5-72 99
 
 # --- self test and benchmark ---
 simple "-test rc5-72"                    0   -test rc5-72
+simple "-test rc5-72 0"                  0   -test rc5-72 0
+if [ "$STRESS" != 0 ]
+then
+  simple "-stress rc5-72 0"              0   -stress rc5-72 0
+fi
 simple "-benchmark2 rc5-72"              0   -benchmark2 rc5-72
 
 if [ "$SLOW" = 1 ]
@@ -282,6 +311,9 @@ then
   then
     timed "run: stop request (INT)"      1   8 INT   -runoffline -nodisk
   fi
+  # stop requests while a test runs: a stopped test is not a failed one
+  timed  "-stress rc5-72, stopped after 3 s" 1 3 TERM -stress rc5-72
+  timed  "-test rc5-72, stopped after 1 s"  "1 or 0" 1 TERM -test rc5-72
 
   # exit flag file created while running; the client checks for it periodically
   newdir
@@ -289,7 +321,7 @@ then
   sleep 8
   : > exitnow.flg
   finish 120
-  record "run: exit flag file appears" "2 (doc)" $rc
+  record "run: exit flag file appears" 1 $rc
 
   # exit flag file already there at start
   newdir
@@ -304,7 +336,7 @@ then
   if [ "$PACKET" = 1 ]
   then
     # one packet, then the -n limit
-    simple "run: -n 1 packet limit"      "4 (doc)" -runoffline -nodisk -numcpu 1 -n 1
+    simple "run: -n 1 packet limit"      1   -runoffline -nodisk -numcpu 1 -n 1
 
     # leave one unfinished packet in the input buffer, then let -runbuffers use it up
     newdir
@@ -315,7 +347,7 @@ then
     mv out.txt first.txt
     start -runoffline -runbuffers -numcpu 1 -inbase in -outbase out -ckpoint ck
     finish $CAP
-    record "run: -runbuffers uses up the buffer" 4 $rc
+    record "run: -runbuffers uses up the buffer" 1 $rc
   fi
 fi
 

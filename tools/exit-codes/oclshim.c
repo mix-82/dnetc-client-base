@@ -17,6 +17,24 @@
  *  OCLSHIM_ALLTYPES=1 turns CL_DEVICE_TYPE_GPU requests into
  *  CL_DEVICE_TYPE_ALL so that a CPU device (PoCL) is offered to the client.
  *
+ *  3. Simulates a driver that reports work as done without doing it:
+ *       OCLSHIM_SKIP_GWS_OVER=<n>
+ *     kernel launches with a global work size above <n> are not passed to the
+ *     driver; the caller gets CL_SUCCESS and an already completed event.
+ *     OCLSHIM_SKIP_PROFILE_NS=<ns> additionally makes the profiling query of
+ *     such an event succeed and report a run time of <ns> nanoseconds
+ *     (without it the query fails, as it does for any user event).
+ *
+ *     OCLSHIM_SKIP_DEVICE=<text> limits OCLSHIM_SKIP_GWS_OVER to devices whose
+ *     name contains <text>, so that one device of several can be broken.
+ *     OCLSHIM_GWS_LIMIT=<n>
+ *     kernel launches larger than <n> work items are run with only the first
+ *     <n> items and reported as a success.
+ *     OCLSHIM_EXEC_FAIL=<n>
+ *     the n-th kernel launch that asks for an event is not run; its event ends
+ *     with execution status -5 while clWaitForEvents() still returns success
+ *     (a driver that fails a kernel but does not report it from the wait).
+ *
  * Build: gcc -shared -fPIC -O1 -o oclshim.so oclshim.c -ldl
  * Use:   LD_PRELOAD=./oclshim.so ./dnetc -test rc5-72
  */
@@ -64,6 +82,33 @@ static void count_launch(cl_command_queue q, int has_event)
   if (has_event) dstat[j].withevt++; else dstat[j].noevt++;
 }
 
+static long skip_over = -1;      /* OCLSHIM_SKIP_GWS_OVER, -1 = off */
+static long skip_profile_ns = -1; /* OCLSHIM_SKIP_PROFILE_NS, -1 = off */
+static long gws_limit = -1;       /* OCLSHIM_GWS_LIMIT, -1 = off */
+static long truncated_launches;
+static long exec_fail_n = -1;     /* OCLSHIM_EXEC_FAIL, -1 = off */
+static long evt_launches;
+static cl_event exec_failed_evt;
+static long skipped_launches;
+static unsigned long long skipped_items;
+
+/* nonzero if the skip simulation applies to the device behind this queue */
+static int skip_applies(cl_command_queue q)
+{
+  const char *want = getenv("OCLSHIM_SKIP_DEVICE");
+  char name[128] = "";
+  int i;
+  if (!want || !*want)
+    return 1;
+  for (i = nq - 1; i >= 0; i--)
+    if (qmap[i].q == q)
+      break;
+  if (i < 0)
+    return 0;
+  clGetDeviceInfo(qmap[i].d, CL_DEVICE_NAME, sizeof(name), name, NULL);
+  return strstr(name, want) != NULL;
+}
+
 static const char *fail_name;
 static long fail_n = -1;
 static int fail_code = -5;
@@ -81,6 +126,10 @@ static void report(void)
   n += snprintf(buf + n, sizeof(buf) - n, "[oclshim]   calls: clBuildProgram=%ld clEnqueueNDRangeKernel=%ld clWaitForEvents=%ld clEnqueueMapBuffer=%ld clEnqueueUnmapMemObject=%ld; failures injected=%ld\n",
                 ncalls_build, ncalls_launch, ncalls_wait, ncalls_map, ncalls_unmap, injected);
   fputs(buf, stderr);
+  if (gws_limit >= 0)
+    fprintf(stderr, "[oclshim]   kernel launches truncated (reported as done)=%ld\n", truncated_launches);
+  if (skip_over >= 0)
+    fprintf(stderr, "[oclshim]   kernel launches skipped (reported as done)=%ld, work items skipped=%llu\n", skipped_launches, skipped_items);
   for (i = 0; i < nd; i++)
   {
     char name[128] = "?";
@@ -116,6 +165,27 @@ static void init(void)
     }
     fprintf(stderr, "[oclshim] will fail call %ld of %s with code %d\n", fail_n, fail_name, fail_code);
   }
+  e = getenv("OCLSHIM_SKIP_GWS_OVER");
+  if (e && *e)
+  {
+    skip_over = strtol(e, NULL, 10);
+    fprintf(stderr, "[oclshim] kernel launches with global work size > %ld will be reported as done without running\n", skip_over);
+  }
+  e = getenv("OCLSHIM_GWS_LIMIT");
+  if (e && *e)
+  {
+    gws_limit = strtol(e, NULL, 10);
+    fprintf(stderr, "[oclshim] kernel launches larger than %ld work items will run only their first %ld items\n", gws_limit, gws_limit);
+  }
+  e = getenv("OCLSHIM_EXEC_FAIL");
+  if (e && *e)
+  {
+    exec_fail_n = strtol(e, NULL, 10);
+    fprintf(stderr, "[oclshim] kernel launch %ld (of those with an event) will end with execution status -5 behind a successful wait\n", exec_fail_n);
+  }
+  e = getenv("OCLSHIM_SKIP_PROFILE_NS");
+  if (e && *e)
+    skip_profile_ns = strtol(e, NULL, 10);
   atexit(report);
 }
 
@@ -320,6 +390,51 @@ cl_int clEnqueueNDRangeKernel(cl_command_queue q, cl_kernel k, cl_uint dim, cons
   ncalls_launch++;
   if (should_fail("clEnqueueNDRangeKernel"))
     return fail_code;
+  if (evt)
+    evt_launches++;
+  if (evt && exec_fail_n >= 0 && evt_launches == exec_fail_n)
+  {
+    cl_context ctx = NULL;
+    cl_int ue = clGetCommandQueueInfo(q, CL_QUEUE_CONTEXT, sizeof(ctx), &ctx, NULL);
+    if (ue == CL_SUCCESS)
+      *evt = clCreateUserEvent(ctx, &ue);
+    if (ue == CL_SUCCESS)
+      ue = clSetUserEventStatus(*evt, -5);
+    if (ue != CL_SUCCESS)
+      return ue;
+    created[O_EVT]++;
+    exec_failed_evt = *evt;
+    injected++;
+    fprintf(stderr, "[oclshim] kernel launch %ld not run, its event ends with execution status -5\n", evt_launches);
+    return CL_SUCCESS;
+  }
+  if (gws_limit >= 0 && gws && (long)gws[0] > gws_limit)
+  {
+    size_t cut = (size_t)gws_limit;
+    truncated_launches++;
+    e = real_clEnqueueNDRangeKernel(q, k, dim, off, &cut, lws, nw, wl, evt);
+    if (e == CL_SUCCESS && evt) created[O_EVT]++;
+    if (e == CL_SUCCESS) count_launch(q, evt != NULL);
+    return e;
+  }
+  if (skip_over >= 0 && gws && (long)gws[0] > skip_over && skip_applies(q))
+  {
+    skipped_launches++;
+    skipped_items += gws[0];
+    if (evt)
+    {
+      cl_context ctx = NULL;
+      cl_int ue = clGetCommandQueueInfo(q, CL_QUEUE_CONTEXT, sizeof(ctx), &ctx, NULL);
+      if (ue == CL_SUCCESS)
+        *evt = clCreateUserEvent(ctx, &ue);
+      if (ue == CL_SUCCESS)
+        ue = clSetUserEventStatus(*evt, CL_COMPLETE);
+      if (ue != CL_SUCCESS)
+        return ue;
+      created[O_EVT]++;
+    }
+    return CL_SUCCESS;
+  }
   e = real_clEnqueueNDRangeKernel(q, k, dim, off, gws, lws, nw, wl, evt);
   if (e == CL_SUCCESS && evt) created[O_EVT]++;
   if (e == CL_SUCCESS) count_launch(q, evt != NULL);
@@ -335,6 +450,8 @@ cl_int clWaitForEvents(cl_uint n, const cl_event *l)
   e = real_clWaitForEvents(n, l);
   if (should_fail("clWaitForEvents"))
     return fail_code;
+  if (n == 1 && l && exec_failed_evt != NULL && l[0] == exec_failed_evt)
+    return CL_SUCCESS; /* the simulated driver hides the failure here */
   return e;
 }
 
@@ -384,7 +501,19 @@ cl_int clGetEventProfilingInfo(cl_event ev, cl_profiling_info i, size_t sz, void
   REAL(cl_int, clGetEventProfilingInfo, (cl_event, cl_profiling_info, size_t, void *, size_t *));
   if (should_fail("clGetEventProfilingInfo"))
     return fail_code;
-  return real_clGetEventProfilingInfo(ev, i, sz, v, szr);
+  {
+    cl_int e = real_clGetEventProfilingInfo(ev, i, sz, v, szr);
+    if (e != CL_SUCCESS && skip_over >= 0 && skip_profile_ns >= 0 && v && sz >= sizeof(cl_ulong))
+    {
+      cl_ulong t = 1000000000ULL;
+      if (i == CL_PROFILING_COMMAND_END)
+        t += (cl_ulong)skip_profile_ns;
+      *(cl_ulong *)v = t;
+      if (szr) *szr = sizeof(cl_ulong);
+      return CL_SUCCESS;
+    }
+    return e;
+  }
 }
 
 cl_int clSetKernelArg(cl_kernel k, cl_uint idx, size_t sz, const void *v)
