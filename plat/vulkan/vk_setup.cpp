@@ -131,7 +131,8 @@ vk_context_t *vk_get_context(int device)
 
 // Fills the description part of 'cont' for one physical device, all but
 // clientDeviceNo. Returns false if the device is not to be listed at all.
-// A listed device that the client cannot use gets active = false.
+// A listed device that the client cannot use gets active = false; it is
+// kept only until duplicates are sorted out.
 static bool DescribeDevice(VkPhysicalDevice phys, vk_context_t *cont)
 {
   VkPhysicalDeviceProperties props;
@@ -238,17 +239,19 @@ static bool DescribeDevice(VkPhysicalDevice phys, vk_context_t *cont)
   return true;
 }
 
-// Says why a listed device cannot be used. DescribeDevice() has two reasons.
-// The client's log cuts lines at the screen width, so these are kept short.
+// Says why a device cannot be used. DescribeDevice() has two reasons. Such
+// a device gets no device number, so it is named. The client's log cuts
+// lines at the screen width, so these are kept short.
 static void LogUnsupported(const vk_context_t *cont)
 {
+  Log("Not using \"%s\"\n", cont->deviceName);
   if (cont->apiVersion < VK_API_VERSION_1_2)
   {
-    Log("Device %d is not used: Vulkan %u.%u driver, 1.2 required\n", cont->clientDeviceNo,
+    Log("It has a Vulkan %u.%u driver, 1.2 is required\n",
         VK_VERSION_MAJOR(cont->apiVersion), VK_VERSION_MINOR(cont->apiVersion));
   }
   else
-    Log("Device %d is not used: no compute queue\n", cont->clientDeviceNo);
+    Log("It has no compute queue\n");
 }
 
 // A driver older than Vulkan 1.2 cannot tell its name.
@@ -305,7 +308,7 @@ int VKAddDevice(vk_context_t *list, int count, const vk_context_t *cont)
         list[i].clientDeviceNo = i;
         unused = &replaced;
       }
-      Log("Device %d is listed by two Vulkan drivers\n", i);
+      Log("\"%s\" is listed by two Vulkan drivers\n", list[i].deviceName);
       Log("Using \"%s\", not \"%s\"\n", DriverLabel(&list[i]), DriverLabel(unused));
       return count;
     }
@@ -404,13 +407,23 @@ int InitializeVulkan(void)
       listed = VKAddDevice(vk_context, listed, &described);
   }
   free(phys);
+
+  // Only devices the client can use get device numbers: the client starts a
+  // cruncher on every number.
+  int usable = 0;
   for (int i = 0; i < listed; i++)
   {
     if (!vk_context[i].active)
       LogUnsupported(&vk_context[i]);
+    else
+    {
+      vk_context[usable] = vk_context[i];
+      vk_context[usable].clientDeviceNo = usable;
+      usable++;
+    }
   }
 
-  numDevices = listed;
+  numDevices = usable;
   return numDevices;
 }
 
