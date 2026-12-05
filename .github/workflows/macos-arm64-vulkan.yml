@@ -8,6 +8,8 @@ jobs:
   build:
     timeout-minutes: 30
 
+    # No KosmicKrisp job: it needs a Metal 4 GPU, and the runner's virtual
+    # GPU is not one, so KosmicKrisp is tested on real Macs only.
     strategy:
       fail-fast: false
       matrix:
@@ -16,8 +18,6 @@ jobs:
             driver: moltenvk
           - os: macos-26
             driver: moltenvk
-          - os: macos-26
-            driver: kosmickrisp
 
     runs-on: ${{ matrix.os }}
 
@@ -26,25 +26,6 @@ jobs:
     - name: Install the Vulkan loader, headers and MoltenVK
       if: matrix.driver == 'moltenvk'
       run: brew install vulkan-loader vulkan-headers molten-vk
-    # Homebrew's Mesa has KosmicKrisp on macOS 26 (it needs Metal 4). Mesa
-    # also brings MoltenVK and lavapipe, so the loader is told to use only
-    # KosmicKrisp.
-    - name: Install the Vulkan loader, headers and KosmicKrisp
-      if: matrix.driver == 'kosmickrisp'
-      run: |
-        brew install vulkan-loader vulkan-headers mesa
-        icd=$(find -L "$(brew --prefix mesa)" -name '*kosmickrisp*.json' | head -n 1)
-        test -n "$icd"
-        cat "$icd"
-        echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
-    # Not for merge: what Metal says about the runner's GPU, and the driver's
-    # own message if it lists no Vulkan device (KosmicKrisp on the runner).
-    - name: probe
-      continue-on-error: true
-      run: |
-        cc -o kk_probe .github/vk-probe/kk_probe.m -I"$(brew --prefix)/include" -L"$(brew --prefix)/lib" \
-          -lvulkan -framework Metal -framework Foundation
-        ./kk_probe
     - name: configure
       env:
         SHELL: /bin/sh
@@ -55,9 +36,6 @@ jobs:
     # Metal GPU, so MoltenVK and the plain client work on it.
     - name: gpuinfo
       run: ./dnetc -gpuinfo | tee gpuinfo.log
-    - name: check the driver
-      if: matrix.driver == 'kosmickrisp'
-      run: grep -i "kosmickrisp" gpuinfo.log
     # -test exits 0 even when it tested nothing, so look for the pass line.
     - name: test
       run: |
