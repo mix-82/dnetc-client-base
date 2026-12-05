@@ -24,7 +24,7 @@ jobs:
         include:
           - label: linux-amd64
             runner: ubuntu-latest
-            packages: yasm
+            packages: yasm nasm
             ispc: yes
             configure: ./configure linux-amd64
             make: make -j4
@@ -209,7 +209,7 @@ jobs:
         include:
           - label: macosx-amd64
             runner: macos-15-intel
-            packages: yasm ispc
+            packages: yasm nasm ispc
           - label: macosx-arm64
             runner: macos-15
             packages: ""
@@ -355,16 +355,16 @@ jobs:
           - label: freebsd-amd64
             os: freebsd
             version: '14.3'
-            setup: sudo pkg install -y gmake yasm gcc
+            setup: sudo pkg install -y gmake yasm nasm gcc
           - label: netbsd-amd64
             os: netbsd
             version: '10.1'
-            setup: sudo pkgin -y install gmake yasm
+            setup: sudo pkgin -y install gmake yasm nasm
           - label: openbsd-amd64
             os: openbsd
             version: '7.7'
             # configure asks "gcc" for its version and builds with eg++
-            setup: sudo pkg_add -I gmake yasm gcc%11 g++%11 && sudo ln -sf /usr/local/bin/egcc /usr/local/bin/gcc
+            setup: sudo pkg_add -I gmake yasm nasm gcc%11 g++%11 && sudo ln -sf /usr/local/bin/egcc /usr/local/bin/gcc
     steps:
     - uses: actions/checkout@v4
     - name: Build the ISPC object on the host (there is no ispc for these systems)
