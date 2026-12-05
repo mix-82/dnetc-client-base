@@ -1383,10 +1383,10 @@ static int GetMaxCrunchersPermitted( void )
 //    -2 = exit by error (all contests closed)
 //    -1 = exit by error (critical)
 //     0 = exit for unknown reason
-//     1 = exit by user request
-//     2 = exit by exit file check
+//     1 = exit by user request, exit file or block count
+//     2 = not used, the exit file gives 1
 //     3 = exit by time limit expiration
-//     4 = exit by block count expiration
+//     4 = not reached, nonewblocks is never set
 int ClientRun( Client *client )
 {
   unsigned int prob_i;
@@ -1573,7 +1573,7 @@ int ClientRun( Client *client )
     if (CheckExitRequestTrigger())
     {
       TimeToQuit = 1;
-      exitcode = -2;
+      exitcode = 1;
     }
     else if (load_problem_count == 0)
     {

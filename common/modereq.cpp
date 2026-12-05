@@ -44,7 +44,8 @@ static struct
   unsigned long test_projbits;
   unsigned long stress_projbits;
   int cmdline_config; /* user passed --config opt, so don't do tty check */
-} modereq = {0,0,(const char *)0,(const char *)0,(const char *)0,0,0,0,0};
+  int exitcode; /* see ModeReqExitCode() */
+} modereq = {0,0,(const char *)0,(const char *)0,(const char *)0,0,0,0,0,0};
 
 /* --------------------------------------------------------------- */
 
@@ -155,6 +156,22 @@ int ModeReqClear(int modemask)
 int ModeReqIsRunning(void)
 {
   return (modereq.isrunning != 0);
+}
+
+/* --------------------------------------------------------------- */
+
+int ModeReqExitCode(void)
+{
+  return modereq.exitcode;
+}
+
+// a stop request also makes a test fail, so tell the two apart
+static void ModeReqSetTestFailed(void)
+{
+  if (CheckExitRequestTriggerNoIO())
+    modereq.exitcode = 1;
+  else
+    modereq.exitcode = 10;
 }
 
 /* --------------------------------------------------------------- */
@@ -327,6 +344,8 @@ int ModeReqRun(Client *client)
             }
           }
         } while (!testfailed && modereq.test_projbits);
+        if (testfailed)
+          ModeReqSetTestFailed();
         retval |= (MODEREQ_TEST|MODEREQ_TEST_ALLCORE);
         modereq.reqbits &= ~(MODEREQ_TEST|MODEREQ_TEST_ALLCORE);
       }
@@ -368,6 +387,8 @@ int ModeReqRun(Client *client)
             }
           }
         } while (!testfailed && modereq.stress_projbits);
+        if (testfailed)
+          ModeReqSetTestFailed();
         retval |= (MODEREQ_STRESS|MODEREQ_STRESS_ALLCORE);
         modereq.reqbits &= ~(MODEREQ_STRESS|MODEREQ_STRESS_ALLCORE);
       }

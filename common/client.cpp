@@ -521,6 +521,7 @@ static int ClientMain( int argc, char *argv[] )
                     InitializeCoProcessorsOnce(client);  /* Approach #2 - see comment above */
                     TRACE_OUT((+1,"modereqrun\n"));
                     ModeReqRun( client );
+                    retcode = ModeReqExitCode();
                     TRACE_OUT((-1,"modereqrun\n"));
                     restart = 0; /* *never* restart when doing modes */
                   }
@@ -539,8 +540,13 @@ static int ClientMain( int argc, char *argv[] )
                 }
                 else {
                   ConOutErr( "Unable to initialize cores.");
+                  retcode = -1;
                 }
                 BufferDeinitialize(client);
+              }
+              else
+              {
+                retcode = -1;
               }
 
               TRACE_OUT((0,"deinitialize logging\n"));
@@ -548,6 +554,10 @@ static int ClientMain( int argc, char *argv[] )
               TRACE_OUT((0,"deinitialize console (waitforuser? %d)\n",con_waitforuser));
               DeinitializeConsole(con_waitforuser);
             } /* if (InitializeConsole() == 0) */
+            else
+            {
+              retcode = -1;
+            }
             #ifdef LURK
             TRACE_OUT((0,"LurkStop()\n"));
             LurkStop(); /* just before DeinitializeConnectivity() */
@@ -555,9 +565,17 @@ static int ClientMain( int argc, char *argv[] )
             TRACE_OUT((0,"deinitialize connectivity\n"));
             net_deinitialize(!restart /* final call */);
           } /* if (InitializeConnectivity() == 0) */
+          else
+          {
+            retcode = -1;
+          }
         } /* if (!CheckExitRequestTrigger()) */
         TRACE_OUT((0,"deinitialize triggers\n"));
         DeinitializeTriggers();
+      }
+      else
+      {
+        retcode = -1;
       }
     }
     ClientEventSyncPost( CLIEVENT_CLIENT_FINISHED, &restart, sizeof(restart) );
