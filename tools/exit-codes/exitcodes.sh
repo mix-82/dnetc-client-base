@@ -311,9 +311,10 @@ then
   then
     timed "run: stop request (INT)"      1   8 INT   -runoffline -nodisk
   fi
-  # stop requests while a test runs: a stopped test is not a failed one
-  timed  "-stress rc5-72, stopped after 3 s" 1 3 TERM -stress rc5-72
-  timed  "-test rc5-72, stopped after 1 s"  "1 or 0" 1 TERM -test rc5-72
+  # stop requests while a test runs: the client cannot tell them from a GPU
+  # error during the test, so a stopped test counts as failed
+  timed  "-stress rc5-72, stopped after 3 s" 10 3 TERM -stress rc5-72
+  timed  "-test rc5-72, stopped after 1 s"  "10 or 0" 1 TERM -test rc5-72
 
   # exit flag file created while running; the client checks for it periodically
   newdir

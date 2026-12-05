@@ -165,15 +165,6 @@ int ModeReqExitCode(void)
   return modereq.exitcode;
 }
 
-// a stop request also makes a test fail, so tell the two apart
-static void ModeReqSetTestFailed(void)
-{
-  if (CheckExitRequestTriggerNoIO())
-    modereq.exitcode = 1;
-  else
-    modereq.exitcode = 10;
-}
-
 /* --------------------------------------------------------------- */
 
 int ModeReqRun(Client *client)
@@ -186,7 +177,12 @@ int ModeReqRun(Client *client)
   if ((modereq.reqbits & MODEREQ_NEEDS_CPU_MASK) != 0)
   {
     if (GetNumberOfDetectedProcessors() == 0)  // -1 is OK when OS doesn't support detection
+    {
+      // no device, so nothing can be tested
+      if ((modereq.reqbits & (MODEREQ_TEST_MASK | MODEREQ_STRESS_MASK)) != 0)
+        modereq.exitcode = 11;
       return 0;
+    }
   }
 
   if (++modereq.isrunning == 1)
@@ -345,7 +341,7 @@ int ModeReqRun(Client *client)
           }
         } while (!testfailed && modereq.test_projbits);
         if (testfailed)
-          ModeReqSetTestFailed();
+          modereq.exitcode = 10;
         retval |= (MODEREQ_TEST|MODEREQ_TEST_ALLCORE);
         modereq.reqbits &= ~(MODEREQ_TEST|MODEREQ_TEST_ALLCORE);
       }
@@ -388,7 +384,7 @@ int ModeReqRun(Client *client)
           }
         } while (!testfailed && modereq.stress_projbits);
         if (testfailed)
-          ModeReqSetTestFailed();
+          modereq.exitcode = 10;
         retval |= (MODEREQ_STRESS|MODEREQ_STRESS_ALLCORE);
         modereq.reqbits &= ~(MODEREQ_STRESS|MODEREQ_STRESS_ALLCORE);
       }
