@@ -33,7 +33,7 @@ jobs:
       if: matrix.driver == 'kosmickrisp'
       run: |
         brew install vulkan-loader vulkan-headers mesa
-        icd=$(find "$(brew --prefix mesa)" -name '*kosmickrisp*.json' | head -n 1)
+        icd=$(find -L "$(brew --prefix mesa)" -name '*kosmickrisp*.json' | head -n 1)
         test -n "$icd"
         cat "$icd"
         echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
