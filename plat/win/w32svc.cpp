@@ -50,6 +50,7 @@
   #include "settings.h" /* PROXY_FULL|PERSONAL|MASTER constants */
   #include "globals.h"  /* bReloadSettings/bForceConnect/bExitNow */
   void RaiseExitRequestTrigger()      { bExitNow = 1; }
+  void RaiseExitRequestTriggerExternal() { bExitNow = 1; }
   int  CheckExitRequestTriggerIO()    { return bExitNow != 0; }
   void RaiseRestartRequestTrigger()   { bReloadSettings = 1; }
   int  CheckRestartRequestTriggerIO() { return bReloadSettings != 0; }
@@ -1281,7 +1282,7 @@ static void __stdcall ServiceCtrlHandler(DWORD controlCode)
     win32cli_servicified = 0;
     serviceStatus.dwCurrentState = SERVICE_STOP_PENDING;
     serviceStatus.dwWaitHint = 10000;
-    RaiseExitRequestTrigger();
+    RaiseExitRequestTriggerExternal();
     TRACE_OUT((0,"called RaiseExitRequestTrigger()\n"));
   }
   else

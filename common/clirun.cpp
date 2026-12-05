@@ -1573,7 +1573,12 @@ int ClientRun( Client *client )
     if (CheckExitRequestTrigger())
     {
       TimeToQuit = 1;
-      exitcode = 1;
+      // a stop from outside gives 1, one the client asked for itself
+      // (GPU error, packet limit) gives -2
+      if (CheckExitRequestTriggerExternal())
+        exitcode = 1;
+      else
+        exitcode = -2;
     }
     else if (load_problem_count == 0)
     {

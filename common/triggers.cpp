@@ -64,6 +64,7 @@ struct trigstruct
 static struct
 {
   int doingmodes;
+  volatile int exitexternal; /* see RaiseExitRequestTriggerExternal() */
   struct trigstruct exittrig;
   struct trigstruct pausetrig;
   struct trigstruct huptrig;
@@ -118,6 +119,12 @@ static int __trig_clear(struct trigstruct *trig )
 
 int RaiseExitRequestTrigger(void)
 { return __trig_raise( &trigstatics.exittrig ); }
+int RaiseExitRequestTriggerExternal(void)
+{
+  __assert_statics();
+  trigstatics.exitexternal = 1;
+  return RaiseExitRequestTrigger();
+}
 int RaiseRestartRequestTrigger(void)
 { RaiseExitRequestTrigger(); return __trig_raise( &trigstatics.huptrig ); }
 
@@ -148,6 +155,16 @@ int ClearPauseRequestTrigger(void)
   #endif
   return oldstate;
 }
+int CheckExitRequestTriggerExternal(void)
+{
+  __assert_statics();
+  if (trigstatics.exitexternal != 0)
+    return 1;
+  if ((trigstatics.exittrig.trigger & TRIGSETBY_FLAGFILE) != 0)
+    return 1;
+  return 0;
+}
+
 int CheckExitRequestTriggerNoIO(void)
 {
   __assert_statics();
@@ -1130,7 +1147,7 @@ BOOL WINAPI CliSignalHandler(DWORD dwCtrlType)
   if ( dwCtrlType == CTRL_C_EVENT || dwCtrlType == CTRL_CLOSE_EVENT ||
        dwCtrlType == CTRL_SHUTDOWN_EVENT)
   {
-    RaiseExitRequestTrigger();
+    RaiseExitRequestTriggerExternal();
     return TRUE;
   }
   else if (dwCtrlType == CTRL_BREAK_EVENT)
@@ -1203,7 +1220,7 @@ extern "C" void CliSignalHandler( int sig )
   #endif
   ClearRestartRequestTrigger();
 //printf("\ngot sig %d\n", sig);
-  RaiseExitRequestTrigger();
+  RaiseExitRequestTriggerExternal();
 
 #if (CLIENT_OS != OS_FREEBSD) && (CLIENT_OS != OS_DEC_UNIX)
   SETSIGNAL(sig,SIG_IGN);

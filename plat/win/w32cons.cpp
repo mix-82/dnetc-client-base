@@ -3747,7 +3747,7 @@ static int __w16WindowHandle_DNETC_WCMD(HWND hwnd, UINT message,
     if (wParam == DNETC_WCMD_SHUTDOWN /* 1 */
       || wParam == WMCMD_SHUTDOWN)
     {
-      RaiseExitRequestTrigger();
+      RaiseExitRequestTriggerExternal();
       CheckExitRequestTrigger();
       handled = 1;
     }
@@ -4779,7 +4779,7 @@ static LRESULT __w16WindowFuncInternal(int nestinglevel, HWND hwnd,
     case WM_CLOSE:
     {
       __conssize_saveupdateload(console, hwnd, -1 /*saveupdateload=-1,0,+1*/);
-      RaiseExitRequestTrigger();
+      RaiseExitRequestTriggerExternal();
       return DNETC_WCMD_ACKMAGIC; /* all win cares about is non-zero */
     }
     case WM_QUERYENDSESSION:
@@ -4812,7 +4812,7 @@ static LRESULT __w16WindowFuncInternal(int nestinglevel, HWND hwnd,
                    console->client_run_startstop_level_ptr;
           if (*client_run_startstop_level_ptr > 0)
           {
-            RaiseExitRequestTrigger();
+            RaiseExitRequestTriggerExternal();
             while (*client_run_startstop_level_ptr > 0)
               Sleep(100);
           }
@@ -4821,7 +4821,7 @@ static LRESULT __w16WindowFuncInternal(int nestinglevel, HWND hwnd,
       else
       #endif
       {
-        RaiseExitRequestTrigger();
+        RaiseExitRequestTriggerExternal();
         CheckExitRequestTrigger(); /* print "*break* message to log */
         __w16ClientHardStop();
       }
@@ -5415,7 +5415,7 @@ static LRESULT __w16WindowFuncInternal(int nestinglevel, HWND hwnd,
         }
         else if (((int)(wParam)) == 0x03) //^C = break
         {
-          RaiseExitRequestTrigger();
+          RaiseExitRequestTriggerExternal();
         }
         else if ( ((int)(wParam)) == 22 ) //^V = paste
         {
@@ -6406,7 +6406,7 @@ static int __pipe_clear(void)
   {
     if (GetLastError() == ERROR_BROKEN_PIPE)
     {
-      RaiseExitRequestTrigger(); /* sigpipe */
+      RaiseExitRequestTriggerExternal(); /* sigpipe */
       return -1;
     }
     totalBytesAvail = 0;
@@ -6420,7 +6420,7 @@ static int __pipe_clear(void)
     TRACE_PIPE((0,"__pipe_clear(). toread=%u\n",bytesRead));
     if (!ReadFile(hIn, buffer, sizeof(buffer), &bytesRead, 0 ))
     {
-      RaiseExitRequestTrigger(); /* sigpipe */
+      RaiseExitRequestTriggerExternal(); /* sigpipe */
       return -1;
     }
     if (!bytesRead)
@@ -6443,7 +6443,7 @@ static int __pipe_kbhit(void)
   {
     if (GetLastError() == ERROR_BROKEN_PIPE)
     {
-      RaiseExitRequestTrigger(); /* sigpipe */
+      RaiseExitRequestTriggerExternal(); /* sigpipe */
       return -1;
     }
     TRACE_PIPE((0,"__pipe_kbhit: peekpipe failed\n"));
@@ -6470,7 +6470,7 @@ TRACE_PIPE((+1,"__pipe_getchar()\n"));
       if (GetLastError() == ERROR_BROKEN_PIPE)
       {
         TRACE_PIPE((-1,"BROKEN_PIPE\n" ));
-        RaiseExitRequestTrigger(); /* sigpipe */
+        RaiseExitRequestTriggerExternal(); /* sigpipe */
         return -1;
       }
       rc = 0;
@@ -6507,7 +6507,7 @@ TRACE_PIPE((-1,"1. WriteFile(...)=>%s, numwritten=%u\n", (ok)?("ok"):("fail"), n
       if (GetLastError() == ERROR_BROKEN_PIPE)
       {
 TRACE_PIPE((0,"ERROR_BROKEN_PIPE\n"));
-        RaiseExitRequestTrigger(); /* sigpipe */
+        RaiseExitRequestTriggerExternal(); /* sigpipe */
         return -1;
       }
 TRACE_PIPE((+1,"FlushFileBuffers()\n"));
@@ -6829,7 +6829,7 @@ int w32DeinitializeConsole(int pauseonclose)
 static void __w32SigTriggerControl(int sig)
 {
   signal(sig,__w32SigTriggerControl);
-  RaiseExitRequestTrigger();
+  RaiseExitRequestTriggerExternal();
   return;
 }
 #endif
@@ -6847,7 +6847,7 @@ static BOOL WINAPI __w32NativeTriggerControl(DWORD dwCtrlType)
   }
   else if ( dwCtrlType == CTRL_C_EVENT )
   {
-    RaiseExitRequestTrigger();
+    RaiseExitRequestTriggerExternal();
     return TRUE;
   }
   else if ( dwCtrlType == CTRL_CLOSE_EVENT || /* totally fscked on Win9x */
@@ -6858,7 +6858,7 @@ static BOOL WINAPI __w32NativeTriggerControl(DWORD dwCtrlType)
     //no use calling RaiseExitRequestTrigger() from here. We have to terminate
     //here or win will throw up a message box and then call ExitProcess().
     //we have 5 seconds for CLOSE, and 20 secs for SHUTDOWN/LOGOFF
-    RaiseExitRequestTrigger();
+    RaiseExitRequestTriggerExternal();
     while (constatics.client_run_startstop_level > 0)
       Sleep(500);
     //__w16ClientHardStop();
@@ -6879,7 +6879,7 @@ LRESULT CALLBACK __w32ShimWatcherWProc(HWND hwnd, UINT message, WPARAM wParam,
     dnetc_cmdmsg = RegisterWindowMessage(W32CLI_CONSOLE_NAME);
   else if (message == WM_CLOSE)
   {
-    RaiseExitRequestTrigger();
+    RaiseExitRequestTriggerExternal();
     return DNETC_WCMD_ACKMAGIC;
   }
   else if (__w16WindowHandle_DNETC_WCMD(hwnd,message,wParam,lParam,&lResult))

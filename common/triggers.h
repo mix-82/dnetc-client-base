@@ -46,6 +46,9 @@ extern int DeinitializeTriggers(void);
 //checking restart.
 extern int RaiseExitRequestTrigger(void);
 extern int RaiseRestartRequestTrigger(void);
+//the same as RaiseExitRequestTrigger(), for a stop asked for from outside
+//the client: a signal, -shutdown, closing the window, stopping the service
+extern int RaiseExitRequestTriggerExternal(void);
 extern int RaisePauseRequestTrigger(void);
 
 //the inverse of RaisePauseRequestTrigger(), which doesn't necessarily 
@@ -68,6 +71,10 @@ extern int CheckRestartRequestTrigger(void); //should only be used from
 
 //same as above but without external I/O cycles, fast, and thread safe.
 extern int CheckExitRequestTriggerNoIO(void);
+
+//!0 if the exit request came from outside the client or from the exit
+//flag file, 0 if only the client itself asked to stop (e.g. GPU error)
+extern int CheckExitRequestTriggerExternal(void);
 extern int CheckPauseRequestTriggerNoIO(void);
 
 //don't fire the next restart cycle caused by config file change
