@@ -1695,8 +1695,8 @@ case "$1" in
         ;;
 
     *android-arm)               # NDK clang, static, armv7
-        TARGET_CC="armv7a-linux-androideabi21-clang++"
-        TARGET_AS="armv7a-linux-androideabi21-clang -c"
+        TARGET_CC="armv7a-linux-androideabi30-clang++"
+        TARGET_AS="armv7a-linux-androideabi30-clang -c"
         TARGET_CCFLAGS="$OPTS_CLANGCC -std=gnu++14 -DANDROID -DHAVE_POSIX_THREADS"
         TARGET_LDFLAGS="$TARGET_LDFLAGS -static"
         TARGET_LIBS=""
