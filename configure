@@ -3499,6 +3499,21 @@ case "$1" in
         add_sources "linux" "opencl"
         ;;
 
+    *android-arm64-opencl)      # NDK clang, API 30; set OPENCL_SDK
+        TARGET_CC="aarch64-linux-android30-clang++"
+        TARGET_AS="aarch64-linux-android30-clang -c"
+        TARGET_CCFLAGS="$OPTS_CLANGCC -std=gnu++14 -DANDROID -DOPENCL -DDYN_TIMESLICE ${OPENCL_SDK:+-I$OPENCL_SDK/include}"
+        # libc++_shared.so is not a system library on a device
+        TARGET_LDFLAGS="$TARGET_LDFLAGS -static-libstdc++ ${OPENCL_SDK:+-L$OPENCL_SDK/lib}"
+        TARGET_LIBS="-lOpenCL"
+        TARGET_USES_GNUMAKE="yes"
+        TARGET_DOCFILES="docs/readme._ix docs/readme.opencl"   #platform specific docfile
+        TARGET_TARBALL="android-arm64-opencl"
+        TARGET_STRIP="llvm-strip"
+        TARGET_IS_CROSSCOMPILE="1"
+        add_sources "android" "opencl"
+        ;;
+
     *macosx-amd64-opencl)       # [zebe] Mac OS X 10.7+ 64-bit, Darwin (Xcode >= 5 recommended)
         TARGET_plat="-mmacosx-version-min=10.7 -DMACOSX_DEPLOYMENT_TARGET=10.7 -arch x86_64"
         TARGET_CCFLAGS="$OPTS_CLANGCC_64 -DOPENCL -DDYN_TIMESLICE $TARGET_plat"
