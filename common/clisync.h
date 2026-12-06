@@ -626,10 +626,22 @@
   }
 
   static inline void fastlock_unlock(fastlock_t *l) {
+    #if defined(__ARM_ARCH) && (__ARM_ARCH >= 6) && defined(__ATOMIC_RELEASE)
+    __atomic_store_n(l, 0, __ATOMIC_RELEASE);
+    #else
     *l = 0;
+    #endif
   }
 
   static inline int fastlock_trylock(fastlock_t *l) {
+    #if defined(__ARM_ARCH) && (__ARM_ARCH >= 6) && defined(__ATOMIC_ACQUIRE)
+    // ARMv8 has no swp in 32-bit mode
+    if (__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE) == 0)
+    {
+      return 1;
+    }
+    return 0;
+    #else
     int result;
 
     asm volatile ("mov     %0,#1      \n\t" \
@@ -641,6 +653,7 @@
                   : "r" (l)        /* the 1 can stay there !        */
                   : "cc", "memory");
     return result;
+    #endif
   }
 
   static inline void fastlock_lock(fastlock_t *l) {
