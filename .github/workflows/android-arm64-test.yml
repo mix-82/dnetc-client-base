@@ -1,0 +1,70 @@
+name: Android arm64 test (configure target, NDK)
+
+# Test-only branch: master + PR 49 + PR 19 + a draft android-arm64 configure
+# target. Builds with the runner's NDK, then runs -cpuinfo, -test, -stress and
+# -bench on an arm64 runner. No network work.
+on:
+  push:
+    branches: [ci-android-arm64]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build
+      run: |
+        set -e
+        export PATH=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
+        grep Pkg.Revision $ANDROID_NDK_LATEST_HOME/source.properties | tee ndk.txt
+        SHELL=/bin/sh ./configure android-arm64 > cfg.log 2>&1 || { tail -20 cfg.log; exit 1; }
+        grep -E '^(CC|CCFLAGS|LDFLAGS|LIBS|AS|STRIP) ' Makefile
+        mkdir -p output
+        make -j4 > build.log 2>&1 || { grep -E -m40 'error' build.log; exit 1; }
+        echo "make exit: 0"
+        echo "errors: $(grep -c 'error:' build.log), warnings: $(grep -c 'warning:' build.log)"
+        llvm-strip dnetc
+        file dnetc
+    - name: Link test with -lpthread -lrt
+      run: |
+        export PATH=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
+        printf '#include <pthread.h>\n#include <time.h>\nstatic void *f(void *p) { return p; }\nint main(void) { pthread_t t; struct timespec ts; pthread_create(&t, 0, f, 0); pthread_join(t, 0); return clock_gettime(CLOCK_MONOTONIC, &ts); }\n' > lt.c
+        for libs in "" "-lpthread" "-lrt" "-lpthread -lrt"; do
+          if aarch64-linux-android30-clang -static lt.c $libs -o lt 2> lt.err; then r=ok; else r="FAILED: $(head -1 lt.err)"; fi
+          echo "static link with '$libs': $r"
+        done
+        ls $ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/ | grep -E '^lib(c|pthread|rt|m|dl)\.(a|so)$' || true
+        ls $ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/30/ | grep -E '^lib(c|pthread|rt|m|dl)\.(a|so)$' || true
+    - uses: actions/upload-artifact@v4
+      with:
+        name: dnetc-android-arm64
+        path: |
+          dnetc
+          ndk.txt
+          cfg.log
+          build.log
+  run:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: dnetc-android-arm64
+    - name: -cpuinfo, -test, -stress, -bench
+      run: |
+        chmod +x dnetc
+        ./dnetc -l dnetc.log -cpuinfo > /dev/null 2>&1
+        ./dnetc -l dnetc.log -test rc5-72 > /dev/null 2>&1
+        ./dnetc -l dnetc.log -stress rc5-72 > /dev/null 2>&1
+        ./dnetc -l dnetc.log -bench rc5-72 > /dev/null 2>&1
+        cat dnetc.log; { echo '```'; cat dnetc.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: dnetc-log-runner
+        path: dnetc.log
