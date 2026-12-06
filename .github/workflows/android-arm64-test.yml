@@ -33,6 +33,7 @@ jobs:
         make -j4 > build.log 2>&1 || { grep -E -m40 'error' build.log; exit 1; }
         echo "make exit: 0"
         echo "errors: $(grep -c 'error:' build.log), warnings: $(grep -c 'warning:' build.log)"
+        cp dnetc dnetc.debug
         llvm-strip dnetc
         file dnetc
         llvm-readelf -h dnetc | grep -E 'Machine|Flags'
@@ -51,6 +52,7 @@ jobs:
         name: dnetc-${{ matrix.target }}
         path: |
           dnetc
+          dnetc.debug
           ndk.txt
           cfg.log
           build.log
@@ -80,6 +82,13 @@ jobs:
           ./dnetc -l dnetc.log $a > out.txt 2>&1; echo "dnetc $a: exit $?"; tail -3 out.txt
         done
         cat dnetc.log; { echo '```'; cat dnetc.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+    - name: Where -test crashes (gdb, unstripped binary)
+      if: matrix.target == 'android-arm'
+      run: |
+        sudo apt-get update -qq && sudo apt-get install -y -qq gdb-multiarch > /dev/null
+        chmod +x dnetc.debug
+        grep -m1 -E '^Features' /proc/cpuinfo || true
+        gdb-multiarch -q -batch -ex 'handle SIGILL stop' -ex run -ex bt -ex 'info registers pc cpsr' -ex 'x/8i $pc-16' -ex 'x/4xw $pc-8' --args ./dnetc.debug -test rc5-72 2>&1 | tail -40 || true
     - uses: actions/upload-artifact@v4
       if: always()
       with:
