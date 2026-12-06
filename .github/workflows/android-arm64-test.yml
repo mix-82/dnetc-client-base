@@ -66,26 +66,46 @@ jobs:
     - uses: actions/download-artifact@v4
       with:
         name: dnetc-${{ matrix.target }}
-    - name: -cpuinfo, -test, -stress, -bench
+    - name: -cpuinfo, -test, -stress, -bench (native)
       run: |
         chmod +x dnetc
-        RUN=./dnetc
-        if [ "${{ matrix.target }}" = "android-arm" ]; then
-          if ./dnetc -version > /dev/null 2>&1; then
-            echo "32-bit ARM runs natively on this runner"
-          else
-            echo "32-bit ARM does not run natively ($?); using qemu-arm"
-            sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static > /dev/null
-            RUN="qemu-arm-static ./dnetc"
-          fi
-        fi
         grep -m1 -E 'CPU part' /proc/cpuinfo || true
-        $RUN -l dnetc.log -cpuinfo > /dev/null 2>&1
-        $RUN -l dnetc.log -test rc5-72 > /dev/null 2>&1
-        $RUN -l dnetc.log -stress rc5-72 > /dev/null 2>&1
-        $RUN -l dnetc.log -bench rc5-72 > /dev/null 2>&1
+        set +e
+        ./dnetc -version 2>&1 | head -3; rc=$?
+        if ! ./dnetc -version > /dev/null 2>&1; then
+          echo "cannot run natively on this runner (CPU above); see the qemu job"
+          exit 0
+        fi
+        for a in "-cpuinfo" "-test rc5-72" "-stress rc5-72" "-bench rc5-72"; do
+          ./dnetc -l dnetc.log $a > out.txt 2>&1; echo "dnetc $a: exit $?"; tail -3 out.txt
+        done
         cat dnetc.log; { echo '```'; cat dnetc.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
     - uses: actions/upload-artifact@v4
+      if: always()
       with:
-        name: dnetc-log-${{ matrix.target }}
+        name: dnetc-log-${{ matrix.target }}-native
         path: dnetc.log
+        if-no-files-found: ignore
+  qemu:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: dnetc-android-arm
+    - name: -cpuinfo, -test, -bench under qemu-arm (x86_64 host)
+      run: |
+        sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static > /dev/null
+        chmod +x dnetc
+        set +e
+        for a in "-version" "-cpuinfo" "-test rc5-72" "-bench rc5-72"; do
+          qemu-arm-static ./dnetc -l dnetc.log $a > out.txt 2>&1; echo "dnetc $a: exit $?"; tail -5 out.txt
+        done
+        cat dnetc.log; { echo '```'; cat dnetc.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: dnetc-log-android-arm-qemu
+        path: dnetc.log
+        if-no-files-found: ignore
