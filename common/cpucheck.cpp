@@ -1739,6 +1739,9 @@ static long __GetRawProcessorID(const char **cpuname )
           id_bits|=0x000f0000;
           id_temp|=(n&0xf)<<16;
         }
+        // big.LITTLE systems list more than one core type, keep the first CPU's ID
+        if (id_bits == 0xffffffff)
+          break;
       }
       fclose(cpuinfo);
     }
