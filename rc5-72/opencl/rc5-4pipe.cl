@@ -53,6 +53,9 @@
   #define ROTL1(x, s) (((uint)(x) >> (32u - (uint)(s))) | ((uint)(x) << (32u - (32u - (uint)(s)))))
   #define ROTL3(x)    ({ volatile uint _r3v = 29u; volatile uint *_r3p = &_r3v; const uint _r3n = *_r3p; ((uint4)(x) >> _r3n) | ((uint4)(x) << (32u - _r3n)); })
   #define SWAP(x)     bitselect(rotate((uint)(x), 8u), rotate((uint)(x), 24u), 0xFF00FF00u)
+#elif defined(QCOM_ADRENO) // QUALCOMM OPTIMIZED: masked shifts become one shift and one shift-or, rotate() adds an and
+  #define ROTL(x, s)  (((uint4)(x) << ((uint4)(s) & (uint4)(31u))) | ((uint4)(x) >> (((uint4)(0u) - (uint4)(s)) & (uint4)(31u))))
+  #define ROTL1(x, s) (((uint)(x) << ((uint)(s) & 31u)) | ((uint)(x) >> ((0u - (uint)(s)) & 31u)))
 #endif
 
 #ifndef ROTL // STANDARD OPENCL
