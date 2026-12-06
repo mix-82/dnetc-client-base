@@ -47,7 +47,7 @@ loop_start:
 	add	L0, L0, C
 	rsb	C, C, #32
 	mov	L0, L0, ror C
-.ENDM
+.endm
 
 .MACRO	BLOCKA	SB, SC, LA, LB
 	add	\SB, S7, \SC, ror#29
@@ -57,7 +57,7 @@ loop_start:
 	add	\LA, \LA, C
 	rsb	C, C, #32
 	mov	\LA, \LA, ror C
-.ENDM
+.endm
 
 .MACRO	BLOCKA25 SB, SC, LA, LB
 	add	\SB, S7, \SC, ror#29
@@ -66,7 +66,7 @@ loop_start:
 	add	\LA, \LA, C
 	rsb	C, C, #32
 	mov	\LA, \LA, ror C
-.ENDM
+.endm
 
 	BLOCKA0
 	BLOCKA	S2, S1, L1, L0
@@ -119,7 +119,7 @@ skip:
 	add	\LA, \LA, C
 	rsb	C, C, #32
 	mov	\LA, \LA, ror C
-.ENDM
+.endm
 
 .MACRO	BLOCKB25 SA, SB, SD, LA, LB
 	add	\SA, \LB, \SD, ror #29
@@ -128,7 +128,7 @@ skip:
 	add	\LA, \LA, C
 	rsb	C, C, #32
 	mov	\LA, \LA, ror C
-.ENDM
+.endm
 
 	ldmia	sp, {S1, S2, S3, S4, S5, S6, S7}
 	BLOCKB	S1, S8, S1, L2, L1	
@@ -181,7 +181,7 @@ skip:
 	rsb	C, C, #32
 	mov	\LA, \LA, ror C
 	add	A, A, \SA, ror #29
-.ENDM
+.endm
 
 .MACRO BLOCKC1 SA, SB, SC, LA, LB
 	add	\SA, \LB, \SC, ror #29
@@ -191,7 +191,7 @@ skip:
 	rsb	C, C, #32
 	mov	\LA, \LA, ror C
 	add	B, B, \SA, ror #29
-.ENDM
+.endm
 
 .MACRO BLOCKC	SA, SB, SC, LA, LB, XA, XB
 	add	\SA, \LB, \SC, ror #29
@@ -204,7 +204,7 @@ skip:
 	rsb	C, \XB, #32
 	mov	\XA, \XA, ror C
 	add	\XA, \XA, \SA, ror #29
-.ENDM
+.endm
 
 .MACRO BLOCKC24_1 SA, SB, SC, LA, LB
 	add	\SA, \LB, \SC, ror #29
@@ -213,14 +213,14 @@ skip:
 	rsb	C, B, #32
 	mov	A, A, ror C
 	add	A, A, \SA, ror #29
-.ENDM
+.endm
 
 .MACRO BLOCKC24_2 SA, SB, SC, LA, LB
 	add	C, \LB, \SA, ror #29
 	add	\LA, \LA, C
 	rsb	C, C, #32
 	mov	\LA, \LA, ror C
-.ENDM
+.endm
 
 .MACRO BLOCKC25	SA, SB, SC, LA, LB
 	add	\SA, \LB, \SC, ror #29
@@ -229,7 +229,7 @@ skip:
 	rsb	C, A, #32
 	mov	B, B, ror C
 	add	B, B, \SA, ror #29
-.ENDM
+.endm
 	
 	ldmia	sp!, {S1, S2, S3, S4, S5}
 	BLOCKC0	S1, S8, S1, L1, L0
