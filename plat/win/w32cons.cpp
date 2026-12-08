@@ -7025,6 +7025,19 @@ BOOL my_SetStdHandle(DWORD nStdHandle, HANDLE hHandle)
   }
   return FALSE;
 }
+// TEST ONLY (ci-refill-sleep): start-up console choice, to w32cons-diag.txt
+static void w32diag(const char *msg)
+{
+  DWORD n;
+  HANDLE h = CreateFile("w32cons-diag.txt", FILE_APPEND_DATA, FILE_SHARE_READ, NULL,
+                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (h != INVALID_HANDLE_VALUE)
+  {
+    WriteFile(h, msg, (DWORD)strlen(msg), &n, NULL);
+    WriteFile(h, "\r\n", 2, &n, NULL);
+    CloseHandle(h);
+  }
+}
 int __pipe_init_pair(HANDLE pstdin, HANDLE pstdout)
 {
   int isanonpipe = 1; /* assume a bidirectional anon pipe */
@@ -7036,6 +7049,11 @@ int __pipe_init_pair(HANDLE pstdin, HANDLE pstdout)
   if (pstdin == INVALID_HANDLE_VALUE)
     isanonpipe = 0;
 
+  {
+    char diag[96];
+    sprintf(diag, "__pipe_init_pair: hidden %d, nativecons %d", (int)constatics.hidden, (int)constatics.nativecons);
+    w32diag(diag);
+  }
   if (constatics.hidden || constatics.nativecons)
   {
     DWORD numberOfBytesWritten;
@@ -7148,9 +7166,22 @@ int w32InitializeConsole(int runhidden, int runmodes)
         if ((si.dwFlags & STARTF_USESTDHANDLES)==0)
           si.hStdInput = si.hStdOutput = si.hStdError = INVALID_HANDLE_VALUE;
 
+        {
+          char diag[160];
+          sprintf(diag, "handle block: cbReserved2 %u, count %d, USESTDHANDLES %d",
+                  (unsigned)si.cbReserved2, numhandles, (int)((si.dwFlags & STARTF_USESTDHANDLES) != 0));
+          w32diag(diag);
+        }
         if (numhandles > 3) numhandles = 3; /* we only care about std* */
         for (num = 0; num < numhandles; num++)
         {
+          {
+            char diag[160];
+            sprintf(diag, "  fd %d: mode 0x%02x, handle %p, GetFileType %lu", num,
+                    (unsigned)(unsigned char)posfile[num], (void *)posfhnd[num],
+                    (unsigned long)GetFileType(posfhnd[num]));
+            w32diag(diag);
+          }
           #define m_FOPEN          0x01    /* file handle open */
           #define m_FPIPE          0x08    /* file handle refers to a pipe */
           #define m_FAPPEND        0x20    /* file handle opened O_APPEND */
@@ -7190,6 +7221,11 @@ int w32InitializeConsole(int runhidden, int runmodes)
           }
         }
         TRACE_INITEXIT((+0,"end try console 1\n" ));
+      }
+      {
+        char diag[96];
+        sprintf(diag, "after handle block: USESTDHANDLES %d", (int)((si.dwFlags & STARTF_USESTDHANDLES) != 0));
+        w32diag(diag);
       }
       if ((si.dwFlags & STARTF_USESTDHANDLES)!=0)
       {
