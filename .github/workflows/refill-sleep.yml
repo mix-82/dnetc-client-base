@@ -304,9 +304,7 @@ jobs:
           esac
           echo "dnetc.com exit code $rc after $(( `date +%s` - t0 )) s"
           waitexe
-          grep -a "DIAG" out.txt
-          echo "-- w32cons-diag.txt (client side):"
-          cat w32cons-diag.txt
+          tr '\r' '\n' < out.txt | grep -v "^\s*$" | tail -8
           echo "packets completed (client.log): `tr '\r' '\n' < client.log | grep -c Completed`"
           cd ..
         done

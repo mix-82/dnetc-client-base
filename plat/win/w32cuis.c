@@ -766,17 +766,6 @@ static DWORD __exec_with_pipes(const char *filename) /* cyp's solution */
             si.dwFlags &= ~STARTF_FORCEONFEEDBACK;
             si.dwFlags |= STARTF_FORCEOFFFEEDBACK;
 
-            // TEST ONLY (ci-refill-sleep): handle block from our parent
-            {
-              char diag[160];
-              int count = -1;
-              if (si.lpReserved2 != NULL && si.cbReserved2 >= sizeof(int))
-                count = *((int *)(si.lpReserved2));
-              wsprintf(diag, "DIAG: parent handle block: cbReserved2 %u, lpReserved2 %s, count %d, USESTDHANDLES %d",
-                       (unsigned)si.cbReserved2, (si.lpReserved2 != NULL) ? "set" : "NULL", count,
-                       (int)((si.dwFlags & STARTF_USESTDHANDLES) != 0));
-              errMessage(diag, 0);
-            }
             {
               char *p;
               if (si.cbReserved2 < (sizeof(int)+((1+sizeof(HANDLE))*3)) ||
