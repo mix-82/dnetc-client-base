@@ -1793,7 +1793,14 @@ int ClientRun( Client *client )
             && ModeReqIsSet(-1)==0)
       {
         ClientEventSyncPost(CLIEVENT_CLIENT_RUNIDLE, &i, sizeof(i));
+        #if (CLIENT_CPU == CPU_CUDA) || (CLIENT_CPU == CPU_ATI_STREAM) || (CLIENT_CPU == CPU_OPENCL)
+        // one second in 15 ms steps, until a cruncher needs work
+        int tick;
+        for (tick = 0; tick < 66 && !__CheckClearIfRefillNeeded(thread_data_table,0); tick++)
+          usleep(15000);
+        #else
         sleep(1);
+        #endif
         #if defined(DYN_TIMESLICE_SHOWME)
         __dyn_timeslice_showme(thread_data_table);
         #endif
