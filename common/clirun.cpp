@@ -133,7 +133,7 @@ struct thread_param_block
 
 /* ---- TEST ONLY (CI branch ci-refill-sleep), not part of the patches ----
 ** Every cruncher records in swap.txt what happens between two packets.
-** Switches (environment): DBG_OLD=1 runs the wait as it was before the patch.
+** Switches (environment): DBG_OLD=1 runs both waits as they were before the patches.
 */
 #include <stdio.h>
 #include <stdlib.h>
@@ -164,20 +164,36 @@ static void dbg_write(const char *text)
   }
 }
 
-/* how long do 66 sleeps of 15 ms really take on this system? */
+/* how long do 100 sleeps of 10 ms really take on this system, and how long does
+** the clock-based one second of __MainLoopSleep() (same loop, no refill) take? */
 static void dbg_calibrate(void)
 {
   static int done = 0;
   struct timeval t0;
+  struct timeval start;
+  struct timeval now;
+  struct timeval diff;
   char line[160];
   int n;
   if (done)
     return;
   done = 1;
   CliGetMonotonicClock(&t0);
-  for (n = 0; n < 66; n++)
-    NonPolledUSleep(15000);
-  sprintf(line, "calibration: 66 x NonPolledUSleep(15000) took %.1f ms\n", dbg_ms_since(&t0));
+  for (n = 0; n < 100; n++)
+    NonPolledUSleep(10000);
+  sprintf(line, "calibration: 100 x NonPolledUSleep(10000) took %.1f ms\n", dbg_ms_since(&t0));
+  dbg_write(line);
+  CliGetMonotonicClock(&start);
+  n = 0;
+  do
+  {
+    NonPolledUSleep(10000);
+    n++;
+    if (CliGetMonotonicClock(&now) != 0)
+      break;
+    CliTimerDiff(&diff, &start, &now);
+  } while (diff.tv_sec < 1);
+  sprintf(line, "calibration: clock-based one second took %.1f ms in %d steps of 10 ms\n", dbg_ms_since(&start), n);
   dbg_write(line);
 }
 /* ---- end of TEST ONLY helpers ---- */
@@ -487,7 +503,7 @@ void Go_mt( void * parm )
       if (thrparams->refillneeded)
       {
         // wait for main thread
-        NonPolledUSleep(15000);
+        NonPolledUSleep(10000);
       }
       else
       {
@@ -1430,6 +1446,43 @@ static int __CheckClearIfRefillNeeded(struct thread_param_block *thrparam,
   return refillneeded;
 }
 
+// sleep up to one second, GPU clients wake up to refill crunchers
+static void __MainLoopSleep(struct thread_param_block *thread_data_table)
+{
+  #if (CLIENT_CPU == CPU_CUDA) || (CLIENT_CPU == CPU_ATI_STREAM) || (CLIENT_CPU == CPU_OPENCL)
+  struct timeval start;
+  struct timeval now;
+  struct timeval diff;
+
+  if (getenv("DBG_OLD")) /* TEST ONLY: the main loop sleep as it was before the patch */
+  {
+    sleep(1);
+    return;
+  }
+  // no clock: plain one second sleep
+  if (CliGetMonotonicClock(&start) != 0)
+  {
+    sleep(1);
+    return;
+  }
+  do
+  {
+    usleep(10000);
+    // a cruncher needs work
+    if (__CheckClearIfRefillNeeded(thread_data_table,0))
+      break;
+    // no clock
+    if (CliGetMonotonicClock(&now) != 0)
+      break;
+    CliTimerDiff(&diff, &start, &now);
+    // until one second has passed
+  } while (diff.tv_sec < 1);
+  #else
+  DNETC_UNUSED_PARAM(thread_data_table);
+  sleep(1);
+  #endif
+}
+
 #if defined(DYN_TIMESLICE_SHOWME)
 static void __dyn_timeslice_showme(struct thread_param_block *thrparam)
 {
@@ -1887,14 +1940,7 @@ int ClientRun( Client *client )
             && ModeReqIsSet(-1)==0)
       {
         ClientEventSyncPost(CLIEVENT_CLIENT_RUNIDLE, &i, sizeof(i));
-        #if (CLIENT_CPU == CPU_CUDA) || (CLIENT_CPU == CPU_ATI_STREAM) || (CLIENT_CPU == CPU_OPENCL)
-        // one second in 15 ms steps, until a cruncher needs work
-        int tick;
-        for (tick = 0; tick < 66 && !__CheckClearIfRefillNeeded(thread_data_table,0); tick++)
-          usleep(15000);
-        #else
-        sleep(1);
-        #endif
+        __MainLoopSleep(thread_data_table);
         #if defined(DYN_TIMESLICE_SHOWME)
         __dyn_timeslice_showme(thread_data_table);
         #endif
