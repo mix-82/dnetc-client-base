@@ -76,9 +76,7 @@ extern int main(void);
 
 static void ErrOutLen(const char *msg, DWORD len)
 {
-  // TEST ONLY (ci-refill-sleep): also write when stderr is not a console
-  if (!WriteConsole(GetStdHandle(STD_ERROR_HANDLE),(CONST VOID *)msg,len,&len,NULL))
-    WriteFile(GetStdHandle(STD_ERROR_HANDLE),(LPCVOID)msg,len,&len,NULL);
+  WriteConsole(GetStdHandle(STD_ERROR_HANDLE),(CONST VOID *)msg,len,&len,NULL);
 }
 static void ErrOut(const char *msg) { ErrOutLen(msg, lstrlen(msg)); }
 static void errMessage(const char *msg, DWORD lastError /* GetLastError() */)
@@ -915,8 +913,6 @@ static DWORD __exec_with_pipes(const char *filename) /* cyp's solution */
                       char c = buffer[bytePos];
                       if (c == 0x03)
                       {
-                        // TEST ONLY (ci-refill-sleep)
-                        errMessage("DIAG: client sent 0x03 (detach)", 0);
                         bPipeClosed = TRUE;
                         break; /* client closed pipe */
                       }
@@ -1257,13 +1253,6 @@ static DWORD __exec_with_pipes(const char *filename) /* cyp's solution */
 
               } /* while (WaitForSingleObject(hProcess,....) */
 
-              // TEST ONLY (ci-refill-sleep)
-              {
-                char diag[128];
-                wsprintf(diag, "DIAG: relay loop ended, client exited %d, exit code %lu, stdin type %lu, stdout type %lu",
-                         (int)bClientClosed, dwExitCode, stdinType, stdoutType);
-                errMessage(diag, 0);
-              }
               __getset_icons(hConsoleWnd, NULL, hIcons);
               __advertised_cmd_hwnd = NULL;
               __dwChildPid = 0;

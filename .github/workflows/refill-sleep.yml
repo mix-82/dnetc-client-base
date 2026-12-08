@@ -276,38 +276,6 @@ jobs:
       run: |
         ./dnetc.com -test > selftest.txt 2>&1 || true
         tr '\r' '\n' < selftest.txt | grep -E "Tests Passed|FAILED|rror" | head -20 || true
-    - name: dnetc.com diagnostic
-      continue-on-error: true
-      shell: bash
-      run: |
-        set +e
-        # TEST ONLY: why dnetc.com returns while dnetc.exe still runs.
-        # The test-only DIAG lines in w32cuis.c say which way it left.
-        waitexe()
-        {
-          n=0
-          while tasklist //FI "IMAGENAME eq dnetc.exe" 2>/dev/null | grep -qi "dnetc.exe" && [ $n -lt 120 ]; do sleep 1; n=`expr $n + 1`; done
-          taskkill //F //IM dnetc.exe > /dev/null 2>&1 || true
-          echo "dnetc.exe gone $n s after dnetc.com returned"
-        }
-        for how in file pipe cmd; do
-          d=diag-$how
-          mkdir -p $d
-          cp dnetc.com dnetc.exe $d/
-          cd $d
-          echo "######## stdout to $how"
-          t0=`date +%s`
-          case $how in
-            file) DBG_PACKET_KEYS=50331648 ./dnetc.com -runoffline -nodisk -numcpu 1 -n 3 -l client.log > out.txt 2>&1; rc=$? ;;
-            pipe) DBG_PACKET_KEYS=50331648 ./dnetc.com -runoffline -nodisk -numcpu 1 -n 3 -l client.log 2>&1 | cat > out.txt; rc=${PIPESTATUS[0]} ;;
-            cmd)  DBG_PACKET_KEYS=50331648 cmd //c "dnetc.com -runoffline -nodisk -numcpu 1 -n 3 -l client.log > out.txt 2>&1"; rc=$? ;;
-          esac
-          echo "dnetc.com exit code $rc after $(( `date +%s` - t0 )) s"
-          waitexe
-          tr '\r' '\n' < out.txt | grep -v "^\s*$" | tail -8
-          echo "packets completed (client.log): `tr '\r' '\n' < client.log | grep -c Completed`"
-          cd ..
-        done
     - name: Refill tests
       shell: bash
       run: COMPANION=$PWD/dnetc.exe sh tools/refill-sleep/refilltest.sh $PWD/dnetc.com ${{ matrix.label }} ci-out

@@ -68,7 +68,6 @@ one()
     kill $stopper 2>/dev/null
     tr '\r' '\n' < client.log 2>/dev/null | grep -c "Completed" | sed 's/^/#### packets completed (client.log): /'
     tr '\r' '\n' < client.log 2>/dev/null | grep -E "cruncher|Shutdown|rror|processor" | head -12
-    grep "DIAG" out.txt 2>/dev/null
     echo "#### swap.txt:"
     cat swap.txt 2>/dev/null
     echo "#### summary:"
