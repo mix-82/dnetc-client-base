@@ -1,0 +1,94 @@
+name: Windows OpenCL suite build (EXPERIMENT, not for merge)
+
+# Builds the win64-amd64 OpenCL client twice: from master c882bbf8 (mainline)
+# and from branch refill-sleep (patched). Both are uploaded together with
+# tools/refill-sleep/suite-win.ps1, which is run by hand on a Windows PC with
+# a GPU. The runner has no GPU, so nothing is run here.
+# The OpenCL loader DLL is not included; the clients use the OpenCL.dll that
+# the GPU driver installs.
+
+on:
+  push:
+    branches: [ "ci-refill-sleep" ]
+    paths:
+      - ".github/workflows/win-opencl-suite.yml"
+      - "tools/refill-sleep/suite-win.ps1"
+      - "tools/refill-sleep/run-suite.bat"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: win64-amd64-opencl mainline and patched
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+      with:
+        ref: c882bbf85988008f30430a46bc9f204006cd1029
+        path: src-mainline
+    - uses: actions/checkout@v4
+      with:
+        ref: refill-sleep
+        path: src-patched
+    - name: Install NASM
+      shell: pwsh
+      run: |
+        choco install nasm -y --no-progress
+        # makefile.vc calls nasmw for the OpenCL64 target
+        Copy-Item "C:\Program Files\NASM\nasm.exe" "C:\Program Files\NASM\nasmw.exe"
+        "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Build OpenCL headers and ICD loader
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-Headers
+        git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-ICD-Loader
+        cmake -S OpenCL-ICD-Loader -B icd -A x64 -DOPENCL_ICD_LOADER_HEADERS_DIR="$(cygpath -m "$PWD")/OpenCL-Headers" -DBUILD_TESTING=OFF
+        cmake --build icd --config Release --target OpenCL
+        mkdir -p ocl/include ocl/lib/x86_64
+        cp -r OpenCL-Headers/CL ocl/include/
+        cp icd/Release/OpenCL.lib ocl/lib/x86_64/opencl.lib
+    - name: Build mainline
+      shell: cmd
+      working-directory: src-mainline
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=OPENCL64 OPENCLDIR=%RUNNER_TEMP%\ocl\ > build.log 2>&1
+        set RC=%ERRORLEVEL%
+        type build.log
+        echo nmake exit code %RC%
+        if not exist dnetc.exe exit /b 1
+        if not exist dnetc.com exit /b 1
+    - name: Build patched
+      shell: cmd
+      working-directory: src-patched
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=OPENCL64 OPENCLDIR=%RUNNER_TEMP%\ocl\ > build.log 2>&1
+        set RC=%ERRORLEVEL%
+        type build.log
+        echo nmake exit code %RC%
+        if not exist dnetc.exe exit /b 1
+        if not exist dnetc.com exit /b 1
+    - name: Package
+      shell: bash
+      run: |
+        mkdir -p pkg/mainline pkg/patched pkg/build-logs
+        cp src-mainline/dnetc.exe src-mainline/dnetc.com pkg/mainline/
+        cp src-patched/dnetc.exe src-patched/dnetc.com pkg/patched/
+        cp src-mainline/build.log pkg/build-logs/mainline-build.log
+        cp src-patched/build.log pkg/build-logs/patched-build.log
+        cp tools/refill-sleep/suite-win.ps1 tools/refill-sleep/run-suite.bat pkg/
+        echo "mainline: $(git -C src-mainline rev-parse HEAD)" > pkg/commits.txt
+        echo "patched:  $(git -C src-patched rev-parse HEAD)" >> pkg/commits.txt
+        cat pkg/commits.txt
+        ls -lR pkg
+    - uses: actions/upload-artifact@v4
+      with:
+        name: win64-amd64-opencl-suite
+        path: pkg

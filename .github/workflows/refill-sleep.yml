@@ -9,6 +9,10 @@ name: Refill sleep tests (EXPERIMENT, not for merge)
 on:
   push:
     branches: [ "ci-refill-sleep" ]
+    paths-ignore:
+      - ".github/workflows/win-opencl-suite.yml"
+      - "tools/refill-sleep/suite-win.ps1"
+      - "tools/refill-sleep/run-suite.bat"
 
 env:
   ISPC_VERSION: "1.32.0"
