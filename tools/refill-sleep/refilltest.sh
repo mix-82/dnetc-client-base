@@ -19,6 +19,10 @@ KEYS=${KEYS:-50331648}
 PACKETS=${PACKETS:-12}
 NUMCPU=${NUMCPU:-2}
 BIN=`basename "$CLIENT"`
+WINDOWS=
+case `uname -s` in
+  MINGW*|MSYS*|CYGWIN*) WINDOWS=1 ;;
+esac
 
 # one <name> <stop after seconds> <client arguments> [VAR=value ...]
 one()
@@ -46,11 +50,24 @@ one()
       : > exitdnet.now
     ) > /dev/null 2>&1 &
     stopper=$!
-    env DBG_PACKET_KEYS=$KEYS "$@" $WRAP ./$BIN -runoffline -nodisk -numcpu $NUMCPU $args > out.txt 2>&1
+    env DBG_PACKET_KEYS=$KEYS "$@" $WRAP ./$BIN -runoffline -nodisk -numcpu $NUMCPU -l client.log $args < /dev/null > out.txt 2>&1
     echo "#### exit code $?"
+    if [ -n "$WINDOWS" ]; then
+      # dnetc.com can return while dnetc.exe still runs: wait for dnetc.exe,
+      # the stop timer is still armed
+      n=0
+      while tasklist //FI "IMAGENAME eq dnetc.exe" 2>/dev/null | grep -qi "dnetc.exe" && [ $n -lt 400 ]; do sleep 1; n=`expr $n + 1`; done
+      if tasklist //FI "IMAGENAME eq dnetc.exe" 2>/dev/null | grep -qi "dnetc.exe"; then
+        echo "#### dnetc.exe still running after $n s, killed"
+        taskkill //F //IM dnetc.exe > /dev/null 2>&1
+        sleep 2
+      else
+        echo "#### dnetc.exe ended $n s after dnetc.com returned"
+      fi
+    fi
     kill $stopper 2>/dev/null
-    tr '\r' '\n' < out.txt | grep -c "Completed" | sed 's/^/#### packets completed: /'
-    tr '\r' '\n' < out.txt | grep -E "cruncher|Shutdown|rror|processor" | head -12
+    tr '\r' '\n' < client.log 2>/dev/null | grep -c "Completed" | sed 's/^/#### packets completed (client.log): /'
+    tr '\r' '\n' < client.log 2>/dev/null | grep -E "cruncher|Shutdown|rror|processor" | head -12
     echo "#### swap.txt:"
     cat swap.txt 2>/dev/null
     echo "#### summary:"
