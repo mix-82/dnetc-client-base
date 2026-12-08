@@ -561,6 +561,11 @@ static int __gen_random_work(unsigned int contestid, ContestWork * work)
     work->bigcrypto.iterations.lo = 0;
     work->bigcrypto.iterations.hi = 1;
     work->bigcrypto.randomsubspace = 0xffff; /* invalid, randoms don't propagate random subspaces */
+    if (getenv("DBG_PACKET_KEYS")) /* TEST ONLY (CI branch ci-refill-sleep): small random packets */
+    {
+      work->bigcrypto.iterations.lo = (u32)strtoul(getenv("DBG_PACKET_KEYS"), NULL, 0);
+      work->bigcrypto.iterations.hi = 0;
+    }
     work->bigcrypto.check.count = 0;
     work->bigcrypto.check.hi  = 0;
     work->bigcrypto.check.mid = 0;

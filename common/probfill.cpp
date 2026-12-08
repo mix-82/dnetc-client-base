@@ -20,6 +20,7 @@
 #include "projdata.h"  // general project data: ids, flags, states; names, ...
 #include "client.h"    // CONTEST_COUNT, FileHeader, struct Client, etc
 #include "baseincs.h"  // basic (even if port-specific) #includes
+#include "pollsys.h"   // NonPolledUSleep() TEST ONLY
 #include "projdata.h"  // project ids, flags, states
 #include "problem.h"   // struct Problem
 #include "logstuff.h"  // Log()/LogScreen()
@@ -658,6 +659,27 @@ static unsigned int __IndividualProblemLoad( Problem *thisprob,
   int retry_due_to_failed_loadstate = 0;
 
   TRACE_OUT((+1, "__IndivProbLoad()\n"));
+
+  { /* ---- TEST ONLY (CI branch ci-refill-sleep), not part of the patches ---- */
+    static int dbg_loads = 0;
+    const char *e = getenv("DBG_SLOW_SWAP_MS"); /* every load after the first takes this long */
+    if (e && dbg_loads > 0)
+    {
+      int ms = atoi(e);
+      while (ms > 0)
+      {
+        NonPolledUSleep(50000);
+        ms -= 50;
+      }
+    }
+    e = getenv("DBG_NOWORK_AFTER"); /* no work at all after this many loads */
+    if (e && dbg_loads >= atoi(e))
+    {
+      *load_needed = NOLOAD_NORANDOM;
+      return 0;
+    }
+    dbg_loads++;
+  }
 
   do /* while (retry_due_to_failed_loadstate) */
   {

@@ -131,6 +131,57 @@ struct thread_param_block
 
 // ----------------------------------------------------------------------
 
+/* ---- TEST ONLY (CI branch ci-refill-sleep), not part of the patches ----
+** Every cruncher records in swap.txt what happens between two packets.
+** Switches (environment): DBG_OLD=1 runs the wait as it was before the patch.
+*/
+#include <stdio.h>
+#include <stdlib.h>
+#define DBG_MAXTHR 16
+static struct
+{
+  unsigned int looks;      /* looks at an empty slot since the last packet */
+  unsigned int longsleeps; /* one second sleeps since the last packet */
+  int finished;            /* packet finished, next one not seen yet */
+  struct timeval t_fin;    /* when the packet finished */
+  struct timeval t_empty;  /* first look at the empty slot */
+} dbg[DBG_MAXTHR];
+
+static double dbg_ms_since(const struct timeval *t0)
+{
+  struct timeval t1;
+  CliGetMonotonicClock(&t1);
+  return 1e3 * (double)(t1.tv_sec - t0->tv_sec) + 1e-3 * ((double)t1.tv_usec - (double)t0->tv_usec);
+}
+
+static void dbg_write(const char *text)
+{
+  FILE *f = fopen("swap.txt", "a");
+  if (f)
+  {
+    fputs(text, f);
+    fclose(f);
+  }
+}
+
+/* how long do 66 sleeps of 15 ms really take on this system? */
+static void dbg_calibrate(void)
+{
+  static int done = 0;
+  struct timeval t0;
+  char line[160];
+  int n;
+  if (done)
+    return;
+  done = 1;
+  CliGetMonotonicClock(&t0);
+  for (n = 0; n < 66; n++)
+    NonPolledUSleep(15000);
+  sprintf(line, "calibration: 66 x NonPolledUSleep(15000) took %.1f ms\n", dbg_ms_since(&t0));
+  dbg_write(line);
+}
+/* ---- end of TEST ONLY helpers ---- */
+
 static void __cruncher_sleep__(struct thread_param_block * /*thrparams*/)
 {
   #if (CLIENT_OS == OS_NETWARE)
@@ -400,6 +451,9 @@ void Go_mt( void * parm )
   thrparams->is_suspended = 1;
   thrparams->do_refresh = 1;
 
+  if (threadnum == 0) /* TEST ONLY */
+    dbg_calibrate();
+
   while (!thrparams->do_exit)
   {
     int didwork = 0; /* did we work? */
@@ -419,6 +473,17 @@ void Go_mt( void * parm )
       // especially since the client does not exit if it has run out of work
       // __cruncher_yield__(thrparams) is not enough and also this needs to
       // be done independently of the thrparams->realthread setting
+      unsigned int dbg_t = threadnum % DBG_MAXTHR; /* TEST ONLY */
+      if (dbg[dbg_t].looks == 0)
+        CliGetMonotonicClock(&dbg[dbg_t].t_empty);
+      dbg[dbg_t].looks++;
+      if (getenv("DBG_OLD")) /* TEST ONLY: the wait as it was before the patch */
+      {
+        thrparams->refillneeded = 1;
+        dbg[dbg_t].longsleeps++;
+        __cruncher_sleep__(thrparams);
+      }
+      else
       if (thrparams->refillneeded)
       {
         // wait for main thread
@@ -428,7 +493,15 @@ void Go_mt( void * parm )
       {
         // no work available
         thrparams->refillneeded = 1;
+        dbg[dbg_t].longsleeps++;
         __cruncher_sleep__(thrparams);
+      }
+      if (dbg[dbg_t].longsleeps != 0 && (dbg[dbg_t].longsleeps % 5) == 0) /* TEST ONLY */
+      {
+        char line[200];
+        sprintf(line, "thread %u: no packet for %.0f ms: looks %u, one-second sleeps %u\n", threadnum,
+                dbg_ms_since(&dbg[dbg_t].t_empty), dbg[dbg_t].looks, dbg[dbg_t].longsleeps);
+        dbg_write(line);
       }
     }
     else
@@ -437,6 +510,22 @@ void Go_mt( void * parm )
       u32 elapsed_sec, elapsed_usec, runtime_usec;
       unsigned int contest_i = thisprob->pub_data.contest;
       u32 last_count = thisprob->pub_data.core_run_count;
+
+      { /* TEST ONLY: the next packet is here */
+        unsigned int dbg_t = threadnum % DBG_MAXTHR;
+        if ((dbg[dbg_t].finished || dbg[dbg_t].looks) && ProblemIsInitialized(thisprob) < 0)
+        {
+          char line[240];
+          sprintf(line, "thread %u: next packet %.1f ms after the last one finished; looks at empty slot %u, "
+                        "one-second sleeps %u, slot seen empty for %.1f ms\n", threadnum,
+                  (dbg[dbg_t].finished ? dbg_ms_since(&dbg[dbg_t].t_fin) : -1.0), dbg[dbg_t].looks,
+                  dbg[dbg_t].longsleeps, (dbg[dbg_t].looks ? dbg_ms_since(&dbg[dbg_t].t_empty) : 0.0));
+          dbg_write(line);
+          dbg[dbg_t].finished = 0;
+          dbg[dbg_t].looks = 0;
+          dbg[dbg_t].longsleeps = 0;
+        }
+      }
 
       #if (!defined(DYN_TIMESLICE)) /* compile time override */
       if (is_non_preemptive_cruncher || contest_i == OGR_NG || contest_i == OGR_P2)
@@ -514,6 +603,11 @@ void Go_mt( void * parm )
       if (run != RESULT_WORKING)
       {
         thrparams->refillneeded = 1;
+        if (!dbg[threadnum % DBG_MAXTHR].finished) /* TEST ONLY */
+        {
+          dbg[threadnum % DBG_MAXTHR].finished = 1;
+          CliGetMonotonicClock(&dbg[threadnum % DBG_MAXTHR].t_fin);
+        }
       }
 
       /* non-preemptive crunchers (real threads or not) yield on every pass.
