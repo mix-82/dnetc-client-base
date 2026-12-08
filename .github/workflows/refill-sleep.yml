@@ -1,0 +1,342 @@
+name: Refill sleep tests (EXPERIMENT, not for merge)
+
+# Builds the client with the two refill patches plus test-only recording code
+# for several targets and runs tools/refill-sleep/refilltest.sh on each one.
+# The script runs the client offline (-runoffline -nodisk) on small random
+# packets and prints what each cruncher recorded between packets.
+# Nothing is fetched from or sent to distributed.net.
+
+on:
+  push:
+    branches: [ "ci-refill-sleep" ]
+
+env:
+  ISPC_VERSION: "1.32.0"
+
+jobs:
+  # ------------------------------------------------------------------ Linux
+  linux:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-amd64
+            runner: ubuntu-latest
+            packages: yasm nasm
+            ispc: yes
+            configure: ./configure linux-amd64
+            make: make -j4
+          - label: linux-x86
+            runner: ubuntu-latest
+            packages: yasm nasm gcc-multilib g++-multilib
+            configure: setarch i686 ./configure linux-x86
+            make: make -j4 LDFLAGS=-m32
+          - label: linux-arm64
+            runner: ubuntu-24.04-arm
+            packages: file
+            configure: ./configure linux-arm64
+            make: make -j4
+          - label: linux-amd64-opencl-pocl
+            runner: ubuntu-latest
+            packages: ocl-icd-opencl-dev pocl-opencl-icd
+            configure: ./configure linux-amd64-opencl
+            make: make -j4
+            shim: yes
+            numcpu: 1
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ${{ matrix.packages }}
+        # let the test put each client start in an empty network namespace
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+        unshare -rn true && echo "network namespaces available"
+    - name: Install ispc
+      if: matrix.ispc == 'yes'
+      working-directory: /tmp
+      run: |
+        wget -q https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz
+        tar xzf ispc-v${ISPC_VERSION}-linux.tar.gz
+        sudo install ispc-v${ISPC_VERSION}-linux/bin/ispc /usr/bin/
+    - name: configure
+      env:
+        SHELL: /bin/sh
+      run: ${{ matrix.configure }}
+    - name: make
+      run: |
+        ${{ matrix.make }}
+        file dnetc
+    - name: Build the OpenCL shim (offers PoCL's CPU device to the unmodified client)
+      if: matrix.shim == 'yes'
+      run: gcc -shared -fPIC -O1 -o tools/refill-sleep/oclshim.so tools/refill-sleep/oclshim.c -ldl
+    - name: Client self test
+      run: |
+        if [ "${{ matrix.shim }}" = yes ]
+        then
+          LD_PRELOAD=$PWD/tools/refill-sleep/oclshim.so OCLSHIM_ALLTYPES=1 unshare -rn ./dnetc -test | tr '\r' '\n' | grep -E "Tests Passed|FAILED|rror" | head -20
+        else
+          unshare -rn ./dnetc -test | tr '\r' '\n' | grep -E "Tests Passed|FAILED|rror" | head -20
+        fi
+    - name: Refill tests
+      run: |
+        export WRAP="unshare -rn"
+        if [ "${{ matrix.shim }}" = yes ]
+        then
+          export WRAP="unshare -rn env LD_PRELOAD=$PWD/tools/refill-sleep/oclshim.so OCLSHIM_ALLTYPES=1"
+        fi
+        if [ -n "${{ matrix.numcpu }}" ]; then export NUMCPU=${{ matrix.numcpu }}; fi
+        sh tools/refill-sleep/refilltest.sh $PWD/dnetc ${{ matrix.label }} ci-out
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: refill-${{ matrix.label }}
+        path: ci-out
+
+  # ------------------------------------------- Linux targets under QEMU user mode
+  cross:
+    name: ${{ matrix.label }} (QEMU)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-ppc
+            triplet: powerpc-linux-gnu
+            runner: ubuntu-latest
+            ldflags: -static
+          - label: linux-ppc64
+            triplet: powerpc64-linux-gnu
+            runner: ubuntu-latest
+            ldflags: -static
+          - label: linux-arm-eabi
+            triplet: arm-linux-gnueabi
+            runner: ubuntu-latest
+            ldflags: -static
+          - label: linux-s390x
+            triplet: s390x-linux-gnu
+            runner: ubuntu-latest
+            ldflags: -static
+          - label: linux-mips64
+            triplet: mips64el-linux-gnuabi64
+            # apt on ubuntu-latest (26.04) cannot find this cross compiler
+            runner: ubuntu-24.04
+            ldflags: -mabi=64 -static
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install the cross compiler and QEMU
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y g++-${{ matrix.triplet }} file
+        # the package was renamed in newer Ubuntu releases
+        sudo apt-get install -y qemu-user-static || sudo apt-get install -y qemu-user qemu-user-binfmt
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+    - name: Offer the cross tools under the names configure and the Makefile use
+      run: |
+        mkdir -p "$HOME/crossbin"
+        for t in gcc g++ strip ar as ld
+        do
+          ln -s /usr/bin/${{ matrix.triplet }}-$t "$HOME/crossbin/$t"
+        done
+        echo "$HOME/crossbin" >> "$GITHUB_PATH"
+        # lets QEMU run a dynamically linked test program if configure builds one
+        echo "QEMU_LD_PREFIX=/usr/${{ matrix.triplet }}" >> "$GITHUB_ENV"
+    - name: Work around a compile error in the PowerPC-only battery check
+      if: matrix.label == 'linux-ppc'
+      run: |
+        # common/triggers.cpp:556 compares a FILE pointer with "> 0", which
+        # current g++ rejects. Changed in this checkout only, to get a client
+        # to test.
+        sed -i '556s/fd > 0/fd != 0/' common/triggers.cpp
+        sed -n '556p' common/triggers.cpp
+    - name: configure
+      env:
+        SHELL: /bin/sh
+      run: |
+        gcc -v 2>&1 | tail -1
+        ./configure ${{ matrix.label }}
+    - name: make
+      run: |
+        make -j4 LDFLAGS="${{ matrix.ldflags }}"
+        file dnetc
+    - name: Refill tests
+      run: |
+        ./dnetc -cpuinfo | head -12
+        # emulated: much smaller packets
+        KEYS=786432 PACKETS=8 WRAP="unshare -rn" sh tools/refill-sleep/refilltest.sh $PWD/dnetc ${{ matrix.label }}-qemu ci-out
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: refill-${{ matrix.label }}-qemu
+        path: ci-out
+
+  # ------------------------------------------------------------------ macOS
+  macos:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macosx-amd64
+            runner: macos-15-intel
+            packages: yasm nasm ispc
+          - label: macosx-arm64
+            runner: macos-15
+            packages: ""
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install dependencies
+      if: matrix.packages != ''
+      run: brew install ${{ matrix.packages }}
+    - name: configure
+      env:
+        SHELL: /bin/sh
+      run: ./configure ${{ matrix.label }}
+    - name: make
+      run: |
+        make -j4
+        file dnetc
+    - name: Client self test
+      run: ./dnetc -test | tr '\r' '\n' | grep -E "Tests Passed|FAILED|rror" | head -20
+    - name: Refill tests
+      run: sh tools/refill-sleep/refilltest.sh $PWD/dnetc ${{ matrix.label }} ci-out
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: refill-${{ matrix.label }}
+        path: ci-out
+
+  # ---------------------------------------------------------------- Windows
+  windows:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: win64-amd64
+            runner: windows-latest
+            arch: AMD64
+            vcvars: x64
+            asm: yes
+          - label: win32-x86
+            runner: windows-latest
+            arch: x86
+            vcvars: x86
+            asm: yes
+          - label: win64-arm64
+            runner: windows-11-arm
+            arch: ARM64
+            vcvars: arm64
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install YASM and NASM
+      if: matrix.asm == 'yes'
+      shell: pwsh
+      run: |
+        choco install yasm nasm -y --no-progress
+        # makefile.vc on master calls nasmw for one AMD64 file
+        Copy-Item "C:\Program Files\NASM\nasm.exe" "C:\Program Files\NASM\nasmw.exe"
+        "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Install ISPC
+      if: matrix.asm == 'yes'
+      shell: pwsh
+      run: |
+        $zip = "$env:RUNNER_TEMP\ispc.zip"
+        Invoke-WebRequest -Uri "https://github.com/ispc/ispc/releases/download/v$env:ISPC_VERSION/ispc-v$env:ISPC_VERSION-windows.zip" -OutFile $zip
+        $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+        if ($hash -ne "148d5cd96abe7501c730d5fbd00f1f0c893b96bfeada38d1811c9b6251e86a5c") { throw "ispc.zip sha256 mismatch: $hash" }
+        Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+        "$env:RUNNER_TEMP\ispc-v$env:ISPC_VERSION-windows\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Build
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.vcvars }} || exit /b 1
+        set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=${{ matrix.arch }} > build.log 2>&1
+        set RC=%ERRORLEVEL%
+        type build.log
+        echo nmake exit code %RC%
+        if not exist dnetc.exe exit /b 1
+        dir dnetc.exe dnetc.com
+    - name: Client self test
+      shell: bash
+      run: ./dnetc.com -test | tr '\r' '\n' | grep -E "Tests Passed|FAILED|rror" | head -20
+    - name: Refill tests
+      shell: bash
+      run: COMPANION=$PWD/dnetc.exe sh tools/refill-sleep/refilltest.sh $PWD/dnetc.com ${{ matrix.label }} ci-out
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: refill-${{ matrix.label }}
+        path: ci-out
+
+  # ------------------------------------------------------- BSDs in a QEMU VM
+  bsd:
+    name: ${{ matrix.label }} (VM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: freebsd-amd64
+            os: freebsd
+            version: '14.3'
+            setup: sudo pkg install -y gmake yasm nasm gcc
+          - label: netbsd-amd64
+            os: netbsd
+            version: '10.1'
+            setup: sudo pkgin -y install gmake yasm nasm
+          - label: openbsd-amd64
+            os: openbsd
+            version: '7.7'
+            # configure asks "gcc" for its version and builds with eg++
+            setup: sudo pkg_add -I gmake yasm nasm gcc%11 g++%11 && sudo ln -sf /usr/local/bin/egcc /usr/local/bin/gcc
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build the ISPC object on the host (there is no ispc for these systems)
+      run: |
+        cd /tmp
+        wget -q https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz
+        tar xzf ispc-v${ISPC_VERSION}-linux.tar.gz
+        cd "$GITHUB_WORKSPACE"
+        /tmp/ispc-v${ISPC_VERSION}-linux/bin/ispc --pic --wno-perf --target=avx512skx-x16 --target-os=freebsd \
+          rc5-72/ispc/r72-ks-spmd-ispc.ispc -o ci-ispc-prebuilt.o
+        printf '#!/bin/sh\n# stands in for ispc inside the VM: copy the object built on the host\nwhile [ $# -gt 0 ]; do [ "$1" = "-o" ] && out=$2; shift; done\ncp ci-ispc-prebuilt.o "$out"\n' > ci-ispc.sh
+        cat ci-ispc.sh
+    - name: Start VM
+      # cross-platform-actions/action v1.8.0
+      uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
+      with:
+        operating_system: ${{ matrix.os }}
+        architecture: x86-64
+        version: ${{ matrix.version }}
+        memory: 4G
+        cpu_count: 4
+    - name: Build
+      shell: cpa.sh {0}
+      run: |
+        uname -a
+        ${{ matrix.setup }}
+        SHELL=/bin/sh ./configure ${{ matrix.label }}
+        gmake -j4 ISPC="sh ./ci-ispc.sh"
+        ls -l dnetc
+    - name: Refill tests
+      shell: cpa.sh {0}
+      run: sh tools/refill-sleep/refilltest.sh `pwd`/dnetc ${{ matrix.label }} ci-out
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: refill-${{ matrix.label }}
+        path: ci-out
