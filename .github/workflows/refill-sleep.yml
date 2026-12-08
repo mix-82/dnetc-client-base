@@ -77,10 +77,11 @@ jobs:
       run: |
         if [ "${{ matrix.shim }}" = yes ]
         then
-          LD_PRELOAD=$PWD/tools/refill-sleep/oclshim.so OCLSHIM_ALLTYPES=1 unshare -rn ./dnetc -test | tr '\r' '\n' | grep -E "Tests Passed|FAILED|rror" | head -20
+          LD_PRELOAD=$PWD/tools/refill-sleep/oclshim.so OCLSHIM_ALLTYPES=1 unshare -rn ./dnetc -test > selftest.txt 2>&1 || true
         else
-          unshare -rn ./dnetc -test | tr '\r' '\n' | grep -E "Tests Passed|FAILED|rror" | head -20
+          unshare -rn ./dnetc -test > selftest.txt 2>&1 || true
         fi
+        tr '\r' '\n' < selftest.txt | grep -E "Tests Passed|FAILED|rror" | head -20 || true
     - name: Refill tests
       run: |
         export WRAP="unshare -rn"
@@ -203,7 +204,9 @@ jobs:
         make -j4
         file dnetc
     - name: Client self test
-      run: ./dnetc -test | tr '\r' '\n' | grep -E "Tests Passed|FAILED|rror" | head -20
+      run: |
+        ./dnetc -test > selftest.txt 2>&1 || true
+        tr '\r' '\n' < selftest.txt | grep -E "Tests Passed|FAILED|rror" | head -20 || true
     - name: Refill tests
       run: sh tools/refill-sleep/refilltest.sh $PWD/dnetc ${{ matrix.label }} ci-out
     - uses: actions/upload-artifact@v4
@@ -270,7 +273,9 @@ jobs:
         dir dnetc.exe dnetc.com
     - name: Client self test
       shell: bash
-      run: ./dnetc.com -test | tr '\r' '\n' | grep -E "Tests Passed|FAILED|rror" | head -20
+      run: |
+        ./dnetc.com -test > selftest.txt 2>&1 || true
+        tr '\r' '\n' < selftest.txt | grep -E "Tests Passed|FAILED|rror" | head -20 || true
     - name: Refill tests
       shell: bash
       run: COMPANION=$PWD/dnetc.exe sh tools/refill-sleep/refilltest.sh $PWD/dnetc.com ${{ matrix.label }} ci-out

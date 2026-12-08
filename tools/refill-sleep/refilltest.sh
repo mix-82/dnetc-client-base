@@ -36,8 +36,15 @@ one()
   echo "#### $LABEL $name: env DBG_PACKET_KEYS=$KEYS $* ./$BIN -runoffline -nodisk -numcpu $NUMCPU $args"
   (
     cd "$d" || exit 1
-    # the exit flag file stops the client if it does not stop by itself
-    ( sleep $secs; : > exitdnet.now ) > /dev/null 2>&1 &
+    # the exit flag file stops the client if it does not stop by itself.
+    # The time counts from the moment the crunchers run (swap.txt appears):
+    # the start-up benchmark takes long on some targets.
+    (
+      n=0
+      while [ ! -f swap.txt ] && [ $n -lt 600 ]; do sleep 1; n=`expr $n + 1`; done
+      sleep $secs
+      : > exitdnet.now
+    ) > /dev/null 2>&1 &
     stopper=$!
     env DBG_PACKET_KEYS=$KEYS "$@" $WRAP ./$BIN -runoffline -nodisk -numcpu $NUMCPU $args > out.txt 2>&1
     echo "#### exit code $?"
