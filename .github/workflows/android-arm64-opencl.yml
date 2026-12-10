@@ -2,8 +2,8 @@ name: Android arm64 OpenCL build (NDK, build only)
 
 # Test-only branch: the android-arm64 phone branch + PR 64 + an
 # android-arm64-opencl configure target. The NDK has no OpenCL, so this uses
-# the Khronos headers and a stand-in libOpenCL.so for linking only; on a phone
-# the vendor's libOpenCL.so is loaded. Build only: the runners have no GPU.
+# the Khronos headers; the client loads the vendor's libOpenCL.so at run time.
+# Build only: the runners have no GPU.
 on:
   push:
     branches: [ci-android-arm64-opencl]
@@ -18,20 +18,13 @@ jobs:
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v4
-    - name: OpenCL headers and stand-in library
+    - name: OpenCL headers
       run: |
         set -e
-        export PATH=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
-        SDK=$PWD/ocl-sdk
-        mkdir -p $SDK/include $SDK/lib
+        mkdir -p ocl-sdk/include
         git clone -q --depth 1 https://github.com/KhronosGroup/OpenCL-Headers hdr
         git -C hdr log -1 --format='OpenCL-Headers %H %cd' | tee ocl-headers.txt
-        cp -r hdr/CL $SDK/include/
-        # every function declared in cl.h, as an empty function
-        grep -o -E '^cl[A-Z][A-Za-z0-9]*\(' hdr/CL/cl.h | tr -d '(' | sort -u > funcs.txt
-        echo "stand-in functions: $(wc -l < funcs.txt)"
-        sed 's/.*/void &(void) {}/' funcs.txt > stub.c
-        aarch64-linux-android30-clang -shared -Wl,-soname,libOpenCL.so stub.c -o $SDK/lib/libOpenCL.so
+        cp -r hdr/CL ocl-sdk/include/
     - name: Build
       run: |
         set -e
@@ -56,6 +49,5 @@ jobs:
           commit.txt
           ndk.txt
           ocl-headers.txt
-          funcs.txt
           cfg.log
           build.log
