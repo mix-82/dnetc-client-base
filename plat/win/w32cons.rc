@@ -14,7 +14,15 @@
 #ifndef NONDCTI_SPECIAL
   #include "..\..\common\version.h"
   #define SSVI_COMPANYNAME "Distributed Computing Technologies, Inc."
-  #define SSVI_FILEDESCR   "distributed.net client"
+  #if defined(OPENCL)
+    #define SSVI_FILEDESCR   "distributed.net OpenCL client"
+  #elif defined(CUDA)
+    #define SSVI_FILEDESCR   "distributed.net CUDA GPU client"
+  #elif defined(ATI_STREAM)
+    #define SSVI_FILEDESCR   "distributed.net Stream GPU client"
+  #else
+    #define SSVI_FILEDESCR   "distributed.net client"
+  #endif
   #define SSVI_SSNAME      "distributed.net client launcher" //max 25
 
   // lame hack, since the Visual C++ resource compiler expression evaluator can't understand multiplication.

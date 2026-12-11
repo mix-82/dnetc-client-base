@@ -426,6 +426,7 @@ RC5_72_OBJS =                             \
         $(OUTPUTPATH)/r72cuda-2pipe.obj   \
         $(OUTPUTPATH)/r72cuda-4pipe.obj 
 OPTS_MSVC = $(OPTS_MSVC) -DHAVE_RC5_72_CORES -DCUDA -DDYN_TIMESLICE
+OPTS_RC = $(OPTS_RC) -dCUDA
 !elseif "$(PROCESSOR_ARCHITECTURE)" == "ATI_STREAM"
 RC5_72_OBJS =                             \
         $(OUTPUTPATH)/r72stream-common.obj   \
@@ -438,6 +439,7 @@ RC5_72_OBJS =                             \
         $(OUTPUTPATH)/adl.obj        
 
 OPTS_MSVC = $(OPTS_MSVC) -DHAVE_RC5_72_CORES -DATI_STREAM -DDYN_TIMESLICE
+OPTS_RC = $(OPTS_RC) -dATI_STREAM
 !elseif "$(PROCESSOR_ARCHITECTURE)" == "OPENCL32" || "$(PROCESSOR_ARCHITECTURE)" == "OPENCL64"
 RC5_72_OBJS =                      \
         $(OUTPUTPATH)/ocl_info.obj \
@@ -447,6 +449,7 @@ RC5_72_OBJS =                      \
         $(OUTPUTPATH)/ocl_1pipe.obj
 
 OPTS_MSVC = $(OPTS_MSVC) -DHAVE_RC5_72_CORES -DOPENCL -DDYN_TIMESLICE
+OPTS_RC = $(OPTS_RC) -dOPENCL
 !elseif "$(PROCESSOR_ARCHITECTURE)" == "arm"
 RC5_72_OBJS =                        \
         $(OUTPUTPATH)/r72arm1-winrt.obj \
