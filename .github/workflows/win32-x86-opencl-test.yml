@@ -1,0 +1,64 @@
+name: Windows x86 OpenCL test build (TEST ONLY, not for merge)
+
+# Builds the win32-x86-opencl client so that the Core Throughput start-up
+# fix can be tried on a Windows PC with a GPU. The runner has no GPU or
+# OpenCL driver, so the only thing run here is -gpuinfo, to show that the
+# client starts. Nothing is fetched from or sent to distributed.net.
+
+on:
+  push:
+    branches: [ "ci-win-core-throughput" ]
+
+jobs:
+  build:
+    name: win32-x86-opencl
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install YASM and NASM
+      shell: pwsh
+      run: |
+        choco install yasm nasm -y --no-progress
+        "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Build OpenCL headers and ICD loader
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-Headers
+        git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-ICD-Loader
+        cmake -S OpenCL-ICD-Loader -B icd -A Win32 -DOPENCL_ICD_LOADER_HEADERS_DIR="$(cygpath -m "$PWD")/OpenCL-Headers" -DBUILD_TESTING=OFF
+        cmake --build icd --config Release --target OpenCL
+        mkdir -p ocl/include ocl/lib/x86
+        cp -r OpenCL-Headers/CL ocl/include/
+        cp icd/Release/OpenCL.lib ocl/lib/x86/
+    - name: Build
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x86 || exit /b 1
+        set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=OPENCL32 OPENCLDIR=%RUNNER_TEMP%\ocl\ > build.log 2>&1
+        set RC=%ERRORLEVEL%
+        type build.log
+        echo nmake exit code %RC%
+        if not exist dnetc.exe exit /b 1
+        dir dnetc.exe dnetc.com dnetc.scr
+    # The loader DLL is only copied for this step. It is not in the artifact:
+    # a PC with a GPU driver already has its own OpenCL.dll.
+    - name: gpuinfo
+      shell: bash
+      run: |
+        mkdir smoke
+        cp dnetc.exe dnetc.com "$RUNNER_TEMP/icd/Release/OpenCL.dll" smoke/
+        cd smoke
+        ./dnetc.com -gpuinfo || echo "exit code $?"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: win32-x86-opencl-core-throughput
+        path: |
+          dnetc.exe
+          dnetc.com
+          dnetc.scr
+          build.log
