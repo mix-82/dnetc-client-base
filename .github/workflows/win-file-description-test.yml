@@ -1,0 +1,89 @@
+name: Windows file description test (TEST ONLY, not for merge)
+
+# Builds the win32-x86 and win32-x86-opencl clients and prints the file
+# description of dnetc.exe and dnetc.scr. The client is never started, so
+# nothing is fetched from or sent to distributed.net.
+
+on:
+  push:
+    branches: [ "ci-win-file-description" ]
+
+jobs:
+  cpu:
+    name: win32-x86
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install NASM
+      shell: pwsh
+      run: |
+        choco install nasm -y --no-progress
+        "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Build
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x86 || exit /b 1
+        set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=x86 > build.log 2>&1
+        set RC=%ERRORLEVEL%
+        type build.log
+        echo nmake exit code %RC%
+        if not exist dnetc.exe exit /b 1
+        dir dnetc.exe dnetc.com dnetc.scr
+        exit /b %RC%
+    - name: File description
+      shell: pwsh
+      run: |
+        foreach ($f in "dnetc.exe", "dnetc.scr") {
+          $v = (Get-Item $f).VersionInfo
+          "{0}: FileDescription = '{1}', ProductName = '{2}'" -f $f, $v.FileDescription, $v.ProductName
+          if ($v.FileDescription -ne "distributed.net client") { throw "unexpected file description in $f" }
+        }
+
+  opencl:
+    name: win32-x86-opencl
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install YASM and NASM
+      shell: pwsh
+      run: |
+        choco install yasm nasm -y --no-progress
+        "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Build OpenCL headers and ICD loader
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-Headers
+        git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-ICD-Loader
+        cmake -S OpenCL-ICD-Loader -B icd -A Win32 -DOPENCL_ICD_LOADER_HEADERS_DIR="$(cygpath -m "$PWD")/OpenCL-Headers" -DBUILD_TESTING=OFF
+        cmake --build icd --config Release --target OpenCL
+        mkdir -p ocl/include ocl/lib/x86
+        cp -r OpenCL-Headers/CL ocl/include/
+        cp icd/Release/OpenCL.lib ocl/lib/x86/
+    - name: Build
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x86 || exit /b 1
+        set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=OPENCL32 OPENCLDIR=%RUNNER_TEMP%\ocl\ > build.log 2>&1
+        set RC=%ERRORLEVEL%
+        type build.log
+        echo nmake exit code %RC%
+        if not exist dnetc.exe exit /b 1
+        dir dnetc.exe dnetc.com dnetc.scr
+        exit /b %RC%
+    - name: File description
+      shell: pwsh
+      run: |
+        foreach ($f in "dnetc.exe", "dnetc.scr") {
+          $v = (Get-Item $f).VersionInfo
+          "{0}: FileDescription = '{1}', ProductName = '{2}'" -f $f, $v.FileDescription, $v.ProductName
+          if ($v.FileDescription -ne "distributed.net OpenCL client") { throw "unexpected file description in $f" }
+        }
