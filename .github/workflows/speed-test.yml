@@ -228,7 +228,7 @@ jobs:
     - name: Speed test
       shell: bash
       # the client is started through its console wrapper dnetc.com
-      run: sh tools/speed-test/speedtest.sh ./dnetc.com ${{ matrix.label }} ci-out
+      run: KILLALL="taskkill //F //IM dnetc.exe //IM dnetc.com" sh tools/speed-test/speedtest.sh ./dnetc.com ${{ matrix.label }} ci-out
     - uses: actions/upload-artifact@v4
       if: always()
       with:

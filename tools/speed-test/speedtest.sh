@@ -11,6 +11,7 @@
 #   NRUN    crunchers in the measured run, default 2
 #   WANT    completed packets to wait for in the measured run, default 4
 #   MAXSEC  cap for the measured run in seconds, default 1500
+#   KILLALL extra command to run if the client has to be killed (Windows)
 
 BIN=$1
 LABEL=$2
@@ -54,23 +55,25 @@ count()
   fi
 }
 
-# stop <seconds>: stop the client through its exit flag file, and kill it
-# only if it is still there after <seconds>
-stop()
+# stop_client <seconds>: stop the client through its exit flag file and wait
+# for "Shutdown complete." in its log; kill it only if that does not come
+stop_client()
 {
   touch stop.flag
   n=0
-  while kill -0 $pid 2>/dev/null && [ $n -lt $1 ]
+  while [ "$(count 'Shutdown complete')" -lt 1 ] && [ $n -lt $1 ]
   do
     sleep 1
     n=$((n+1))
   done
-  if kill -0 $pid 2>/dev/null
+  if [ "$(count 'Shutdown complete')" -lt 1 ]
   then
     echo "#### the client did not stop after $1 s, killing it"
-    kill -9 $pid
+    kill -9 $pid 2>/dev/null
+    $KILLALL > /dev/null 2>&1
   fi
   wait $pid 2>/dev/null
+  sleep 2
   rm -f stop.flag
 }
 
@@ -78,13 +81,13 @@ echo "#### $LABEL: make a buffer of $NPKT random packets: ./$NAME -numcpu $NPKT"
 ./$NAME -numcpu $NPKT > out1.txt 2>&1 < /dev/null &
 pid=$!
 n=0
-while [ "$(count 'been started')" -lt 1 ] && [ $n -lt 900 ] && kill -0 $pid 2>/dev/null
+while [ "$(count 'been started')" -lt 1 ] && [ "$(count 'Shutdown complete')" -lt 1 ] && [ $n -lt 900 ]
 do
   sleep 1
   n=$((n+1))
 done
 sleep 5
-stop 900
+stop_client 900
 cp dnetc.log "$OUT/$LABEL-1-make-buffer.log" 2>/dev/null
 tr -d '\r' < dnetc.log 2>/dev/null | grep -i "saved\|are in\|started" | tail -4
 rm -f dnetc.log
@@ -94,12 +97,12 @@ echo "#### $LABEL: measured run: ./$NAME -numcpu $NRUN, until $WANT packets are 
 ./$NAME -numcpu $NRUN > out2.txt 2>&1 < /dev/null &
 pid=$!
 t=0
-while [ "$(count 'Completed')" -lt $WANT ] && [ $t -lt $MAXSEC ] && kill -0 $pid 2>/dev/null
+while [ "$(count 'Completed')" -lt $WANT ] && [ "$(count 'Shutdown complete')" -lt 1 ] && [ $t -lt $MAXSEC ]
 do
   sleep 5
   t=$((t+5))
 done
-stop 900
+stop_client 900
 cp dnetc.log "$OUT/$LABEL-2-run.log" 2>/dev/null
 
 echo "#### $LABEL: completed $(count 'Completed') packets in about $t s, projection lines: $(count 'Projected ideal')"
