@@ -29,7 +29,13 @@ OUT="$KIT/results-$(hostname)-$STAMP"
 mkdir -p "$OUT" || exit 2
 SUM="$OUT/summary.txt"
 say()  { echo "$*" | tee -a "$SUM"; }
-stop() { say "STOP: $*"; say "Nothing was changed on this system. Send $OUT as it is."; exit 2; }
+stop() {
+  say "STOP: $*"
+  say "Nothing was changed on this system."
+  ( cd "$KIT" && tar czf "$(basename "$OUT").tar.gz" "$(basename "$OUT")" )
+  echo "Results archive: $OUT.tar.gz"
+  exit 2
+}
 
 say "# V3D profiling test kit results"
 say "date: $(date)"
@@ -120,7 +126,8 @@ for mesa in system stock timer; do
   PROFCHECK_EXPECT=$EXPECT run "profcheck-$mesa" $mesa 600 "$KIT/profcheck"
   rc=$RC
   [ $mesa = timer ] && PROF_RC=$rc
-  line=$(grep "^PROFCHECK" "$OUT/profcheck-$mesa.txt" | tail -1)
+  [ $mesa = stock ] && STOCK_RC=$rc
+  line=$(grep -E "^PROFCHECK|^OPENCL ERROR" "$OUT/profcheck-$mesa.txt" | tail -1)
   res=$(grep "^timer resolution:" "$OUT/profcheck-$mesa.txt" | head -1)
   lib=$(grep "^library:" "$OUT/profcheck-$mesa.txt" | head -1)
   say "$mesa: exit $rc; ${line:-no result line}; ${res:-resolution unknown}; ${lib:-library unknown}"
@@ -133,24 +140,35 @@ else
   stop "the kit libraries were not the ones loaded; results would be meaningless"
 fi
 if [ "$PROF_RC" = 4 ]; then
-  say "NOTE: the changed library still refuses the queue. The driver reports timestamps only when the"
-  say "      kernel has the V3D CPU job queue and multisync; this kernel may not."
+  say "NOTE: the changed library reports a timer resolution but still refuses the queue. The driver"
+  say "      offers timestamps only when the kernel has the V3D CPU job queue and multisync, so this"
+  say "      kernel does not seem to have them."
 fi
+grep -E "^extra work|^part of end-start" "$OUT/profcheck-timer.txt" | sed 's/^/timer: /' | tee -a "$SUM"
 
 # ------------------------------------------------ OpenCL conformance tests
 say ""
-say "## OpenCL conformance tests (Khronos): profiling and device timer"
+say "## OpenCL conformance tests (Khronos): profiling, device timer, queue tests of test_api"
+say "## (a test the device cannot run, such as the image tests on V3D, is skipped and not counted)"
+API_TESTS="queue_properties queue_properties_queries get_command_queue_info get_command_queue_info_compatibility set_command_queue_property"
 CTS_RC=0
 CTS_LIMIT=${CTS_LIMIT:-3600}
-for t in test_profiling test_device_timer; do
+for t in test_profiling test_device_timer test_api; do
   for mesa in stock timer; do
-    run "cts-$t-$mesa" $mesa "$CTS_LIMIT" "$KIT/cts/$t"
+    if [ $t = test_api ]; then
+      run "cts-$t-$mesa" $mesa "$CTS_LIMIT" "$KIT/cts/$t" $API_TESTS
+    else
+      run "cts-$t-$mesa" $mesa "$CTS_LIMIT" "$KIT/cts/$t"
+    fi
     rc=$RC
-    [ $mesa = timer ] && [ $t = test_profiling ] && CTS_RC=$rc
+    [ $mesa = timer ] && [ $rc != 0 ] && CTS_RC=1
     last=$(grep -E "PASSED|FAILED|passed|failed" "$OUT/cts-$t-$mesa.txt" | tail -1)
-    say "$t, $mesa: exit $rc; ${last:-no result line}"
+    skipped=$(grep -c " test not supported$" "$OUT/cts-$t-$mesa.txt")
+    say "$t, $mesa: exit $rc; ${last:-no result line}; skipped: $skipped"
   done
 done
+grep " test not supported$" "$OUT/cts-test_profiling-timer.txt" | sed 's/ test not supported$//' | tr '\n' ' ' |
+  sed 's/^/test_profiling, timer, skipped: /; s/$/\n/' | tee -a "$SUM"
 
 # -------------------------------------------------------------------- dnetc
 say ""
@@ -162,11 +180,17 @@ for mesa in stock timer; do
   passed=$(grep -c "32/32 Tests Passed" "$OUT/dnetc-test-$mesa.txt")
   failed=$(grep -c -i "FAILED" "$OUT/dnetc-test-$mesa.txt")
   say "$mesa: $passed of $cores cores passed 32/32; lines with FAILED: $failed"
+  [ $mesa = timer ] && { DNETC_OK=0; [ "$cores" != 0 ] && [ "$passed" = "$cores" ] && [ "$failed" = 0 ] && DNETC_OK=1; }
 done
 
 say ""
 say "## dnetc -bench rc5-72 1 (CL 1-pipe), stock and changed alternating"
-say "## (stock: the client times its batches with the host clock; changed: with the event times)"
+if [ "$PROF_RC" = 0 ]; then
+  say "## (stock: the client times its batches with the host clock; changed: with the event times."
+  say "##  The rates should match within a few percent.)"
+else
+  say "## (the changed library did not give a working profiling queue, so both may use the host clock)"
+fi
 for round in 1 2 3; do
   for mesa in stock timer; do
     run "dnetc-bench1-$mesa-$round" $mesa 300 "$DNETC" -bench rc5-72 1
@@ -176,13 +200,24 @@ for round in 1 2 3; do
 done
 
 say ""
+say "## Result"
 FAIL=0
-if [ "$PROF_RC" = 0 ] && [ "$CTS_RC" = 0 ]; then
-  say "RESULT: with the changed library the profiling queue check and the conformance profiling test passed."
+if [ $DRY = 1 ]; then
+  say "stock library: profiling queue check exit $STOCK_RC (the CPU driver accepts the queue without the change)"
+elif [ "$STOCK_RC" = 4 ]; then
+  say "stock library: refused the profiling queue, as expected"
 else
-  say "RESULT: with the changed library: profiling queue check exit $PROF_RC, conformance profiling test exit $CTS_RC."
+  say "stock library: did NOT refuse the profiling queue (exit $STOCK_RC); the comparison shows nothing"
   FAIL=1
 fi
+say "changed library: profiling queue check exit $PROF_RC"
+[ "$PROF_RC" = 0 ] || FAIL=1
+if [ "$CTS_RC" = 0 ]; then say "changed library: the three conformance programs exited 0 (see the skipped counts above)"
+else say "changed library: at least one conformance program did not exit 0"; FAIL=1; fi
+if [ "${DNETC_OK:-0}" = 1 ]; then say "changed library: dnetc -test passed on all cores"
+else say "changed library: dnetc -test did not pass on all cores"; FAIL=1; fi
+if [ $FAIL = 0 ]; then say "RESULT: all checks passed with the changed library."
+else say "RESULT: NOT all checks passed with the changed library."; fi
 
 cd "$KIT" || exit 2
 tar czf "$(basename "$OUT").tar.gz" "$(basename "$OUT")"

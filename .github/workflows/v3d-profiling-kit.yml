@@ -93,7 +93,7 @@ jobs:
         fi
         strip --strip-unneeded /kit/v3d-profiling-kit/mesa-stock/libRusticlOpenCL.so.1 /kit/v3d-profiling-kit/mesa-timer/libRusticlOpenCL.so.1
         echo "::notice title=patch::applied to $(basename "$MESA_SRC"): $(grep -c '^+[^+]' /kit/v3d-profiling-kit/v3d-timer.diff) line added; warnings in the rebuild: $(grep -c 'warning:' /tmp/build-timer.log)"
-    - name: Build the two OpenCL conformance tests
+    - name: Build the three OpenCL conformance tests
       run: |
         set -e
         mkdir /OpenCL-CTS && cd /OpenCL-CTS
@@ -109,9 +109,9 @@ jobs:
           -DOPENCL_LIBRARIES=OpenCL \
           -DSPIRV_INCLUDE_DIR=/usr -DSPIRV_TOOLS_DIR=/usr/bin \
           > /tmp/cts-setup.log 2>&1 || { tail -40 /tmp/cts-setup.log; echo "::error title=cts cmake::$(grep -i 'error' /tmp/cts-setup.log | tail -3 | tr '\n' ' ' | cut -c1-800)"; exit 1; }
-        ninja -C build test_profiling test_device_timer > /tmp/cts-build.log 2>&1 || { tail -60 /tmp/cts-build.log; echo "::error title=cts build::$(grep -i -m3 'error' /tmp/cts-build.log | tr '\n' ' ' | cut -c1-800)"; exit 1; }
+        ninja -C build test_profiling test_device_timer test_api > /tmp/cts-build.log 2>&1 || { tail -60 /tmp/cts-build.log; echo "::error title=cts build::$(grep -i -m3 'error' /tmp/cts-build.log | tr '\n' ' ' | cut -c1-800)"; exit 1; }
         mkdir -p /kit/v3d-profiling-kit/cts
-        cp build/test_conformance/profiling/test_profiling build/test_conformance/device_timer/test_device_timer /kit/v3d-profiling-kit/cts/
+        cp build/test_conformance/profiling/test_profiling build/test_conformance/device_timer/test_device_timer build/test_conformance/api/test_api /kit/v3d-profiling-kit/cts/
         strip --strip-unneeded /kit/v3d-profiling-kit/cts/*
         echo "OPENCL_HEADERS_REV=$H" >> $GITHUB_ENV
         echo "::notice title=cts::OpenCL-CTS $OPENCL_CTS_REV, OpenCL-Headers $H; needs: $(ldd /kit/v3d-profiling-kit/cts/test_profiling | awk '{print $1}' | grep -v -E 'linux-vdso|ld-linux' | tr '\n' ' ')"
@@ -183,8 +183,8 @@ jobs:
         rc=0
         CTS_LIMIT=420 ./run.sh "$GITHUB_WORKSPACE/tools/v3d-profiling-kit/stub-dnetc.sh" --dry-run || rc=$?
         S=$(ls -d results-*/ | head -1)summary.txt
-        for k in "kit libraries" "missing" "^system:" "^stock:" "^timer:" "library selection" "^test_" "STOP" "RESULT"; do
-          grep -E "$k" "$S" | head -4 | cut -c1-300 | while read -r l; do echo "::notice title=dry-run::$l"; done
+        for k in "kit libraries" "missing" "^system:" "^stock:" "^timer:" "library selection" "^test_" "STOP" "^stock library" "^changed library" "RESULT"; do
+          grep -E "$k" "$S" | head -8 | cut -c1-300 | while read -r l; do echo "::notice title=dry-run::$l"; done
         done
         cat results-*/profcheck-timer.txt
         tail -15 results-*/cts-test_profiling-timer.txt
