@@ -251,7 +251,11 @@
 #endif
 
   static inline void fastlock_unlock(fastlock_t *l) {
+#if defined(_MSC_VER) && (defined(_M_ARM) || defined(_M_ARM64))
+    _InterlockedExchange(l, 0);
+#else
     *l = 0;
+#endif
   }
 
   static inline void fastlock_lock(fastlock_t *l) {
