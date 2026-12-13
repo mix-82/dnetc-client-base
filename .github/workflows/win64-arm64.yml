@@ -2,7 +2,7 @@ name: Windows ARM64 CI
 
 on:
   push:
-    branches: [ "ci-arm64-unlock-listing" ]
+    branches: [ "ci-arm64-volatile-ms" ]
 
 jobs:
   build:
