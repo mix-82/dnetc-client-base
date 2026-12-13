@@ -30,6 +30,18 @@ jobs:
       with:
         name: problem-arm64-listing
         path: output/problem.asm
+    - name: map and disassembly
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" arm64
+        dumpbin /nologo /disasm dnetc.exe > output\dnetc-disasm.txt
+    - uses: actions/upload-artifact@v4
+      with:
+        name: dnetc-arm64-map-disasm
+        path: |
+          dnetc.map
+          output/dnetc-disasm.txt
     - name: test
       shell: bash
       run: ./dnetc.exe -test
