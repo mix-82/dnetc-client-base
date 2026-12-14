@@ -81,24 +81,18 @@
 
   3.1   Multiple GPUs -----------------------------------------------
 
-    The current client code can only select one core for crunching a project.
-    In the modern world, this does not work well when multiple GPUs are
-    installed in one system. Each GPU can be a different age, model or brand
-    with different features. As a result each may require different cores for
-    optimal performance, or, even worse, some crunching cores could be
-    unsupported due to the differences.
+    Each GPU in a system can be a different age, model or brand with
+    different features, so each may need a different core for optimal
+    performance. When the core is selected automatically, the client selects
+    it for each GPU separately. A core set in the configuration is used on
+    all GPUs.
 
     To list all of the GPUs detected by the client, run "dnetc -gpuinfo".
 
-    By default the client will try to use all of the available GPUs. The first
-    detected GPU (GPU0) is used as a reference for auto-selection of the
-    crunching cores. All benchmarks and tests will run only on GPU0 by
-    default. In many cases, all of the GPUs in a system can run the crunching
-    core which is automatically selected for GPU0, and their performance on
-    this core is also optimal or close to it. In this case, there is no need
-    to change anything. In other cases, it may be beneficial to change the
-    default behaviour, which can be done with command-line options or
-    configuration parameters.
+    By default the client will try to use all of the available GPUs, and it
+    runs a short micro-benchmark on each of them to select its core. All
+    benchmarks and tests will run only on the first detected GPU (GPU0) by
+    default.
 
     To run benchmarks or tests on GPUs other then GPU0, use the device number
     option. On the command line: "-devicenum N", or in the configuration:

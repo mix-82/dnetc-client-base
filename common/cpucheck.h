@@ -54,6 +54,9 @@ unsigned long GetProcessorCoreHints(void);
 //returns 0 if a required co-processor (e.g. GPU) was not found
 int GetNumberOfDetectedProcessors( void );
 
+//number of devices that get their own core selection (GPUs), 1 otherwise
+int GetNumberOfPhysicalDevices( void );
+
 //currently returns GetNumberOfDetectedProcessors()
 int GetNumberOfLogicalProcessors ( void );
 

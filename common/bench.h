@@ -10,7 +10,7 @@
 #include "client.h"
 
 /* returns "rate", or -1 if core error/^C, or 0 if not supported */
-long TBenchmark( Client *client, unsigned int contestid, unsigned int numsecs, int flags, u32 *p_ratehi, u32 *p_ratelo );
+long TBenchmark( Client *client, unsigned int contestid, unsigned int numsecs, int flags, u32 *p_ratehi, u32 *p_ratelo, unsigned int threadindex = 0 );
 #define TBENCHMARK_QUIET       0x01
 #define TBENCHMARK_IGNBRK      0x02
 // do not use 0x80, it's internal to TBenchmark

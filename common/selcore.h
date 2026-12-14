@@ -69,7 +69,7 @@ int selcoreSelectCore( Client *client, unsigned int cont_id, unsigned int thrind
 
 int selcoreGetPreselectedCoreForProject(unsigned int projectid, int device);
 /* Get the core # for a contest. Informational use only. */
-int selcoreGetSelectedCoreForContest( Client *client, unsigned int contestid );
+int selcoreGetSelectedCoreForContest( Client *client, unsigned int contestid, unsigned int threadindex = 0 );
 const char *selcoreGetDisplayName( unsigned int cont_i, int index );
 const char **corenames_for_contest( unsigned int cont_i );
 unsigned int corecount_for_contest( unsigned int cont_i );

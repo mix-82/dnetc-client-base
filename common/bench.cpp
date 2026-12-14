@@ -91,7 +91,7 @@ static inline void __BenchSetBestRate(unsigned int contestid, u32 rate_hi, u32 r
 /* -------------------------------------------------------------------- */
 
 /* TBenchmark() is always per-processor */
-long TBenchmark( Client *client, unsigned int contestid, unsigned int numsecs, int flags, u32 *p_ratehi, u32 *p_ratelo )
+long TBenchmark( Client *client, unsigned int contestid, unsigned int numsecs, int flags, u32 *p_ratehi, u32 *p_ratelo, unsigned int threadindex )
 {
   /* non-preemptive os minimum yields per second */
   struct { int yps, did_adjust; } non_preemptive_os;
@@ -143,10 +143,10 @@ long TBenchmark( Client *client, unsigned int contestid, unsigned int numsecs, i
 
     if ((flags & TBENCHMARK_QUIET) == 0)
     {
-      selcoreGetSelectedCoreForContest(client, contestid); /* let selcore message */
+      selcoreGetSelectedCoreForContest(client, contestid, threadindex); /* let selcore message */
       //LogScreen("Calibrating ... " );
     }
-    res = TBenchmark( client, contestid, 2, TBENCHMARK_QUIET | TBENCHMARK_IGNBRK | TBENCHMARK_CALIBRATION, &res_hi, &res_lo );
+    res = TBenchmark( client, contestid, 2, TBENCHMARK_QUIET | TBENCHMARK_IGNBRK | TBENCHMARK_CALIBRATION, &res_hi, &res_lo, threadindex );
     if ( res == -1 ) /* LoadState failed */
     {
       if ((flags & TBENCHMARK_QUIET) == 0)
@@ -185,7 +185,7 @@ long TBenchmark( Client *client, unsigned int contestid, unsigned int numsecs, i
 
   /* ++++++ run the benchmark +++++ */
 
-  thisprob = ProblemAlloc(0);  // assume GPU0 if no -devicenum
+  thisprob = ProblemAlloc(threadindex);
   if (thisprob)
   {
     if ( ProblemLoadState( thisprob, CONTESTWORK_MAGIC_BENCHMARK,

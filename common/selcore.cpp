@@ -217,12 +217,25 @@ const char *selcoreGetDisplayName( unsigned int cont_i, int idx )
 
 /* ===================================================================== */
 
+#if (CLIENT_CPU == CPU_CUDA) || (CLIENT_CPU == CPU_ATI_STREAM) || (CLIENT_CPU == CPU_OPENCL)
+#define SELCORE_DEVICE_SLOTS 128
+#else
+#define SELCORE_DEVICE_SLOTS 1
+#endif
+
 static struct
 {
   int user_cputype[CONTEST_COUNT]; /* what the user has in the ini */
-  int corenum[CONTEST_COUNT]; /* what we map it to */
+  int corenum[SELCORE_DEVICE_SLOTS][CONTEST_COUNT]; /* what we map it to, per device */
 } selcorestatics;
 static int selcore_initlev = -1; /* not initialized yet */
+
+static int __device_slot(int device)
+{
+  if (device < 0 || device >= SELCORE_DEVICE_SLOTS)
+    return 0;
+  return device;
+}
 
 
 int DeinitializeCoreTable( void )  /* ClientMain calls this */
@@ -254,6 +267,7 @@ int InitializeCoreTable( int *coretypes ) /* ClientMain calls this */
 {
   int first_time = 0;
   unsigned int cont_i;
+  int slot;
 
   if (selcore_initlev > 0)
   {
@@ -305,7 +319,8 @@ int InitializeCoreTable( int *coretypes ) /* ClientMain calls this */
     for (cont_i = 0; cont_i < CONTEST_COUNT; cont_i++)
     {
       selcorestatics.user_cputype[cont_i] = -1;
-      selcorestatics.corenum[cont_i] = -1;
+      for (slot = 0; slot < SELCORE_DEVICE_SLOTS; slot++)
+        selcorestatics.corenum[slot][cont_i] = -1;
     }
   }
   if (coretypes)
@@ -320,7 +335,10 @@ int InitializeCoreTable( int *coretypes ) /* ClientMain calls this */
           idx = -1;
       }
       if (first_time || idx != selcorestatics.user_cputype[cont_i])
-        selcorestatics.corenum[cont_i] = -1; /* got change */
+      {
+        for (slot = 0; slot < SELCORE_DEVICE_SLOTS; slot++)
+          selcorestatics.corenum[slot][cont_i] = -1; /* got change */
+      }
       selcorestatics.user_cputype[cont_i] = idx;
     }
   }
@@ -337,13 +355,14 @@ static long __bench_or_test( Client *client, int which,
   long rc = -1;
   /* FIXME: without -devicenum, test/bench will be run on GPU 0 only */
   int device = hackGetUsedDeviceIndex(client, 0);
+  int slot = __device_slot(device);
 
   if (selcore_initlev > 0                  /* core table is initialized? */
       && cont_i < CONTEST_COUNT)           /* valid contest id? */
   {
     /* save current state */
     int user_cputype = selcorestatics.user_cputype[cont_i];
-    int corenum = selcorestatics.corenum[cont_i];
+    int corenum = selcorestatics.corenum[slot][cont_i];
     int coreidx, corecount = corecount_for_contest( cont_i );
     int fastest = -1;
     int hardcoded = selcoreGetPreselectedCoreForProject(cont_i, device);
@@ -370,7 +389,7 @@ static long __bench_or_test( Client *client, int which,
             in_corenum = -1;
           }
         }
-        selcorestatics.corenum[cont_i] = -1; /* reset to show name */
+        selcorestatics.corenum[slot][cont_i] = -1; /* reset to show name */
 
         if (which == 't') /* selftest */
           rc = SelfTest( client, cont_i );
@@ -379,14 +398,14 @@ static long __bench_or_test( Client *client, int which,
         else {
           u32 temprate_hi, temprate_lo;
           rc = TBenchmark( client, cont_i, benchsecs, 0, &temprate_hi, &temprate_lo );
-          if (rc > 0 && selcorestatics.corenum[cont_i] == hardcoded) {
+          if (rc > 0 && selcorestatics.corenum[slot][cont_i] == hardcoded) {
             refrate_hi = temprate_hi;
             refrate_lo = temprate_lo;
           }
           if (rc > 0 && (temprate_hi > bestrate_hi || (temprate_hi == bestrate_hi && temprate_lo > bestrate_lo))) {
             bestrate_hi = temprate_hi;
             bestrate_lo = temprate_lo;
-            fastest     = selcorestatics.corenum[cont_i];
+            fastest     = selcorestatics.corenum[slot][cont_i];
           }
         }
         #if (CLIENT_OS != OS_WIN32 || !defined(SMC))
@@ -407,7 +426,7 @@ static long __bench_or_test( Client *client, int which,
     } /* for (coreidx = 0; coreidx < corecount; coreidx++) */
 
     selcorestatics.user_cputype[cont_i] = user_cputype;
-    selcorestatics.corenum[cont_i] = corenum;
+    selcorestatics.corenum[slot][cont_i] = corenum;
 
     /* Summarize the results if multiple cores have been benchmarked (#4108) */
 #if (CLIENT_CPU != CPU_CELLBE)
@@ -517,14 +536,14 @@ int selcoreGetPreselectedCoreForProject(unsigned int projectid, int device)
 /* ---------------------------------------------------------------------- */
 
 /* this is called from Problem::LoadState() */
-int selcoreGetSelectedCoreForContest( Client *client, unsigned int contestid )
+int selcoreGetSelectedCoreForContest( Client *client, unsigned int contestid, unsigned int threadindex )
 {
   TRACE_OUT((0, "selcoreGetSelectedCoreForContest project=%d\n", contestid));
   int corename_printed = 0;
   static long detected_type = -123;
   const char *contname = CliGetContestNameFromID(contestid);
-  /* FIXME: without -devicenum, core always selected for GPU 0 */
-  int device = hackGetUsedDeviceIndex(client, 0);
+  int device = hackGetUsedDeviceIndex(client, threadindex);
+  int slot = __device_slot(device);
 
   if (!contname) /* no such contest */
     return -1;
@@ -535,8 +554,8 @@ int selcoreGetSelectedCoreForContest( Client *client, unsigned int contestid )
 
   if (corecount_for_contest(contestid) == 1) /* only one core? */
     return 0;
-  if (selcorestatics.corenum[contestid] >= 0) /* already selected one? */
-    return selcorestatics.corenum[contestid];
+  if (selcorestatics.corenum[slot][contestid] >= 0) /* already selected one? */
+    return selcorestatics.corenum[slot][contestid];
 
   TRACE_OUT((+1, "selcoreGetSelectedCoreForContest project=%d\n", contestid));
   if (detected_type == -123) /* haven't autodetected yet? */
@@ -555,20 +574,20 @@ int selcoreGetSelectedCoreForContest( Client *client, unsigned int contestid )
       detected_type = -1;
   }
 
-  selcorestatics.corenum[contestid] = selcorestatics.user_cputype[contestid];
-  if (selcorestatics.corenum[contestid] < 0)
-    selcorestatics.corenum[contestid] = selcoreGetPreselectedCoreForProject(contestid, device);
+  selcorestatics.corenum[slot][contestid] = selcorestatics.user_cputype[contestid];
+  if (selcorestatics.corenum[slot][contestid] < 0)
+    selcorestatics.corenum[slot][contestid] = selcoreGetPreselectedCoreForProject(contestid, device);
 
-  TRACE_OUT((0, "cpu/arch preselection done: %d\n", selcorestatics.corenum[contestid]));
+  TRACE_OUT((0, "cpu/arch preselection done: %d\n", selcorestatics.corenum[slot][contestid]));
 
-  if (selcorestatics.corenum[contestid] < 0)
-    selcorestatics.corenum[contestid] = selcorestatics.user_cputype[contestid];
+  if (selcorestatics.corenum[slot][contestid] < 0)
+    selcorestatics.corenum[slot][contestid] = selcorestatics.user_cputype[contestid];
 
-  if (selcorestatics.corenum[contestid] < 0) /* ok, bench it then */
+  if (selcorestatics.corenum[slot][contestid] < 0) /* ok, bench it then */
   {
     TRACE_OUT((0, "do benchmark\n"));
     int corecount = (int)corecount_for_contest(contestid);
-    selcorestatics.corenum[contestid] = 0;
+    selcorestatics.corenum[slot][contestid] = 0;
     if (corecount > 0)
     {
       int whichcrunch, saidmsg = 0, fastestcrunch = -1;
@@ -580,7 +599,7 @@ int selcoreGetSelectedCoreForContest( Client *client, unsigned int contestid )
         if (whichcrunch == apply_selcore_substitution_rules(contestid, whichcrunch, device))
         {
           u32 rate_hi, rate_lo;
-          selcorestatics.corenum[contestid] = whichcrunch;
+          selcorestatics.corenum[slot][contestid] = whichcrunch;
           if (!saidmsg)
           {
             LogScreen("%s: Running micro-bench to select fastest core...\n", 
@@ -589,7 +608,7 @@ int selcoreGetSelectedCoreForContest( Client *client, unsigned int contestid )
           }
           if (CheckExitRequestTriggerNoIO())
             break;
-          if (TBenchmark( client, contestid, 2, TBENCHMARK_QUIET | TBENCHMARK_IGNBRK, &rate_hi, &rate_lo ) > 0)
+          if (TBenchmark( client, contestid, 2, TBENCHMARK_QUIET | TBENCHMARK_IGNBRK, &rate_hi, &rate_lo, slot ) > 0)
           {
 #ifdef DEBUG
             LogScreen("%s Core %d: %d:%d keys/sec\n", contname,whichcrunch,rate_hi,rate_lo);
@@ -606,40 +625,46 @@ int selcoreGetSelectedCoreForContest( Client *client, unsigned int contestid )
 
       if (fastestcrunch < 0) /* all failed */
         fastestcrunch = 0; /* don't bench again */
-      selcorestatics.corenum[contestid] = fastestcrunch;
+      selcorestatics.corenum[slot][contestid] = fastestcrunch;
     }
   }
 
-  if (selcorestatics.corenum[contestid] >= 0) /* didn't fail */
+  if (selcorestatics.corenum[slot][contestid] >= 0) /* didn't fail */
   {
     /*
     ** substitution according to real selcoreSelectCore() rules
     ** Returns original if no substitution occurred.
     */
-    int override = apply_selcore_substitution_rules(contestid, selcorestatics.corenum[contestid], device);
+    int override = apply_selcore_substitution_rules(contestid, selcorestatics.corenum[slot][contestid], device);
     if (!corename_printed)
     {
-      if (override != selcorestatics.corenum[contestid])
+      if (override != selcorestatics.corenum[slot][contestid])
       {
         Log("%s: selected core #%d (%s)\n"
             "     is not supported by this client/OS/architecture.\n"
             "     Using core #%d (%s) instead.\n", contname, 
-                 selcorestatics.corenum[contestid], 
-                 selcoreGetDisplayName(contestid, selcorestatics.corenum[contestid]),
+                 selcorestatics.corenum[slot][contestid], 
+                 selcoreGetDisplayName(contestid, selcorestatics.corenum[slot][contestid]),
                  override, selcoreGetDisplayName(contestid, override) );
+      }
+      else if (GetNumberOfPhysicalDevices() > 1)
+      {
+        Log("%s: using core #%d (%s) on device %d.\n", contname,
+            selcorestatics.corenum[slot][contestid],
+            selcoreGetDisplayName(contestid, selcorestatics.corenum[slot][contestid]), device);
       }
       else
       {
        Log("%s: using core #%d (%s).\n", contname, 
-           selcorestatics.corenum[contestid], 
-           selcoreGetDisplayName(contestid, selcorestatics.corenum[contestid]) );
+           selcorestatics.corenum[slot][contestid], 
+           selcoreGetDisplayName(contestid, selcorestatics.corenum[slot][contestid]) );
       }
     }
-    selcorestatics.corenum[contestid] = override;
+    selcorestatics.corenum[slot][contestid] = override;
   }
 
-  TRACE_OUT((-1, "selcoreGetSelectedCoreForContest(%d) => %d\n", contestid, selcorestatics.corenum[contestid]));
-  return selcorestatics.corenum[contestid];
+  TRACE_OUT((-1, "selcoreGetSelectedCoreForContest(%d) => %d\n", contestid, selcorestatics.corenum[slot][contestid]));
+  return selcorestatics.corenum[slot][contestid];
 }
 
 /* ---------------------------------------------------------------------- */
