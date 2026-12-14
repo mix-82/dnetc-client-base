@@ -1,0 +1,81 @@
+name: Windows OpenCL test build (TEST ONLY, not for merge)
+
+# Builds the win32-x86 and win64-amd64 OpenCL clients from branch
+# opencl-remove-amd-detect. The runner has no GPU or OpenCL driver, so the
+# only thing run here is -gpuinfo, to show that the client starts.
+
+on:
+  push:
+    branches: [ "ci-opencl-remove-amd-detect" ]
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: win32-x86-opencl
+            arch: OPENCL32
+            vcvars: x86
+            cmake_arch: Win32
+            libdir: x86
+            libname: OpenCL.lib
+          - target: win64-amd64-opencl
+            arch: OPENCL64
+            vcvars: x64
+            cmake_arch: x64
+            libdir: x86_64
+            libname: opencl.lib
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install YASM and NASM
+      shell: pwsh
+      run: |
+        choco install yasm nasm -y --no-progress
+        # makefile.vc calls nasmw for the OPENCL64 target
+        Copy-Item "C:\Program Files\NASM\nasm.exe" "C:\Program Files\NASM\nasmw.exe"
+        "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Build OpenCL headers and ICD loader
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-Headers
+        git clone --depth 1 --branch v2026.05.29 https://github.com/KhronosGroup/OpenCL-ICD-Loader
+        cmake -S OpenCL-ICD-Loader -B icd -A ${{ matrix.cmake_arch }} -DOPENCL_ICD_LOADER_HEADERS_DIR="$(cygpath -m "$PWD")/OpenCL-Headers" -DBUILD_TESTING=OFF
+        cmake --build icd --config Release --target OpenCL
+        mkdir -p ocl/include ocl/lib/${{ matrix.libdir }}
+        cp -r OpenCL-Headers/CL ocl/include/
+        cp icd/Release/OpenCL.lib ocl/lib/${{ matrix.libdir }}/${{ matrix.libname }}
+    - name: Build
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.vcvars }} || exit /b 1
+        set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=${{ matrix.arch }} OPENCLDIR=%RUNNER_TEMP%\ocl\ > build.log 2>&1
+        set RC=%ERRORLEVEL%
+        type build.log
+        echo nmake exit code %RC%
+        if not exist dnetc.exe exit /b 1
+        if not exist dnetc.com exit /b 1
+    # The loader DLL is only copied for this step. It is not in the artifact:
+    # a PC with a GPU driver already has its own OpenCL.dll.
+    - name: gpuinfo
+      shell: bash
+      run: |
+        mkdir smoke
+        cp dnetc.exe dnetc.com "$RUNNER_TEMP/icd/Release/OpenCL.dll" smoke/
+        cd smoke
+        ./dnetc.com -gpuinfo || echo "exit code $?"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.target }}-remove-amd-detect
+        path: |
+          dnetc.exe
+          dnetc.com
+          dnetc.scr
+          build.log
