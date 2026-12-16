@@ -35,7 +35,7 @@ case $1 in
     for v in before after; do
       readelf -lW $v/dnetc > ci-out/${v}_readelf.txt
       flag=`awk '/GNU_STACK/ { print $(NF-1) }' ci-out/${v}_readelf.txt`
-      echo "$v: stack $flag, `grep -ci 'warning:' ci-out/${v}_build.log` warnings, `grep -cE 'r72-(go2c|go2d|kbe|snjl)\.asm:.*warning' ci-out/${v}_build.log` from the four masked cores"
+      echo "$v: stack $flag, `grep -ci 'warning:' ci-out/${v}_build.log` warnings, `grep -c '\.asm:.*warning' ci-out/${v}_build.log` from the assembler"
       want=RW
       if [ $v = before ]; then
         want=RWE

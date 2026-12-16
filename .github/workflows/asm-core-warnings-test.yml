@@ -39,7 +39,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: mix-82/dnetc-client-base
-        ref: cdeb28d45393c592f22a13f52160ff4f97e07dde
+        ref: e5e1ed57f1401a8c0dd140043bf43763ed004fcb
         path: after
     - name: Install NASM and ISPC
       run: |
@@ -112,7 +112,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: mix-82/dnetc-client-base
-        ref: cdeb28d45393c592f22a13f52160ff4f97e07dde
+        ref: e5e1ed57f1401a8c0dd140043bf43763ed004fcb
         path: after
     - name: Build the ISPC object on the host (there is no ispc for these systems)
       run: |
