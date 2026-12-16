@@ -89,10 +89,11 @@
 
     To list all of the GPUs detected by the client, run "dnetc -gpuinfo".
 
-    By default the client will try to use all of the available GPUs, and it
-    runs a short micro-benchmark on each of them to select its core. All
-    benchmarks and tests will run only on the first detected GPU (GPU0) by
-    default.
+    By default the client will try to use all of the available GPUs, up to
+    16. When the core is selected automatically, the client runs a short
+    micro-benchmark on each GPU, one after another, before it starts
+    crunching. The -bench, -test and -stress options run only on the first
+    detected GPU (GPU0) by default.
 
     To run benchmarks or tests on GPUs other then GPU0, use the device number
     option. On the command line: "-devicenum N", or in the configuration:

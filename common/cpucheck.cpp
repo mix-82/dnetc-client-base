@@ -372,9 +372,6 @@ int GetNumberOfPhysicalProcessors ( void )
  * GetNumberOfDetectedProcessors() must return number of GPUs installed.
  * This is a special case handled in main client code. One cruncher thread will
  * be run for each device.
- * FIXME: Must write code to support separate core selection for each device.
- * For now, same core is used for all GPUs which may be inefficient or even
- * unsupported.
  */
 int GetNumberOfPhysicalDevices( void )
 {
