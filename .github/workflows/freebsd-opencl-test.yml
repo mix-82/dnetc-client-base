@@ -1,0 +1,56 @@
+name: freebsd-amd64-opencl build (TEST ONLY, not for merge)
+
+# Builds dcti master's freebsd-amd64-opencl target twice with FreeBSD's own
+# compiler: unmodified, and with -Wno-register added to its flags.
+# Build only, the client is not run.
+
+on:
+  push:
+    branches: [ "ci-freebsd-opencl" ]
+
+jobs:
+  build:
+    name: freebsd-amd64-opencl
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v4
+    - name: Get dcti master
+      uses: actions/checkout@v4
+      with:
+        repository: dcti/dnetc-client-base
+        ref: e90b3a2225c99a18909c61a6e0486bca735320d1
+        path: master
+    - name: Copy it and add the flag
+      run: |
+        cp -r master flag
+        sed -i '/^ *\*freebsd-amd64-opencl)/,/;;/s/CCFLAGS="\$OPTS_CLANGCC_64 /&-Wno-register /' flag/configure
+        diff master/configure flag/configure || true
+        [ "$(diff master/configure flag/configure | grep -c '^>')" = 1 ]
+    - name: Start VM
+      # cross-platform-actions/action v1.8.0
+      uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
+      with:
+        operating_system: freebsd
+        architecture: x86-64
+        version: '14.3'
+        memory: 4G
+        cpu_count: 4
+    - name: Install gmake and OpenCL
+      shell: cpa.sh {0}
+      run: |
+        sudo pkg install -y gmake opencl ocl-icd
+        uname -a
+        cc --version
+        echo | cc -x c++ -dM -E - | grep __cplusplus
+    - name: Build master unmodified
+      shell: cpa.sh {0}
+      run: sh tools/freebsd-opencl-test/run.sh master
+    - name: Build master with -Wno-register
+      shell: cpa.sh {0}
+      run: sh tools/freebsd-opencl-test/run.sh flag
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: freebsd-amd64-opencl
+        path: ci-out
