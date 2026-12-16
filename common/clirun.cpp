@@ -1605,6 +1605,14 @@ int ClientRun( Client *client )
     {
       //for (prob_i = 0; prob_i < CONTEST_COUNT; prob_i++) //get select core msgs
       //  selcoreGetSelectedCoreForContest( prob_i );      //... out of the way.
+
+      // select all cores first, packet times start at load
+      if (GetNumberOfPhysicalDevices() > 1)
+      {
+        for (prob_i = 0; prob_i < load_problem_count; prob_i++)
+          selcoreGetSelectedCoreForContest(client, RC5_72, prob_i);
+      }
+
       if (load_problem_count > 1)
         Log( "Loading crunchers with work...\n" );
       TRACE_OUT((+1,"LoadSaveProblems(%d)\n",load_problem_count));
