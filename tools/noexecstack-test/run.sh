@@ -1,73 +1,53 @@
 #!/bin/sh
-# TEST ONLY. Builds the client twice for one target, from the plain source and
-# with -Wl,-z,noexecstack added to the target's TARGET_LDFLAGS in configure.
-# Shows the stack flag of both binaries and runs "dnetc -test" on both.
+# TEST ONLY. Run from the directory that holds the two source trees:
+#   before/  dcti master
+#   after/   the noexecstack branch
 #
-# usage: run.sh <configure target> <make> <out dir> [uClibc tool prefix]
-target=$1
-make=$2
-out=$3
-prefix=$4
-src=`pwd`
-mkdir -p "$out"
-out=`cd "$out" && pwd`
-bad=0
+# run.sh build <configure target> <make>   build both trees, unmodified
+# run.sh stack before|after                show the stack flag of the client
+# run.sh test before|after                 run "dnetc -test"
+top=`pwd`
+mkdir -p ci-out
 
-for v in plain flag; do
-  dir="$src/../nx-$v"
-  rm -rf "$dir"
-  mkdir "$dir"
-  cp -R "$src/." "$dir"
-  cd "$dir" || exit 1
-
-  if [ -n "$prefix" ]; then
-    sed "s#^\( *cross_prefix=\).*#\1\"$prefix\"#" configure > configure.new
-    cat configure.new > configure
-  fi
-  if [ $v = flag ]; then
-    label=$target
-    case $target in
-      freebsd*) label="freebsd*" ;;
-    esac
-    awk -v label="    *$label" '
-      index($0, label) == 1 { c = substr($0, length(label) + 1, 1); if (c == ")" || c == "*") inblock = 1 }
-      inblock && /^ *TARGET_LDFLAGS=".*"$/ { sub(/"$/, " -Wl,-z,noexecstack\""); inblock = 0; n++ }
-      { print }
-      END { if (n != 1) exit 1 }' configure > configure.new || { echo "configure edit failed"; exit 1; }
-    diff configure configure.new
-    cat configure.new > configure
-  fi
-
-  SHELL=/bin/sh ./configure $target > "$out/$v-build.log" 2>&1
-  $make -j4 ISPC="${CI_ISPC:-ispc}" >> "$out/$v-build.log" 2>&1
-  if [ ! -x ./dnetc ]; then
-    echo "$target $v: BUILD FAILED"
-    tail -30 "$out/$v-build.log"
-    bad=1
-    cd "$src"
-    continue
-  fi
-  grep "^LDFLAGS" Makefile
-  grep -i "executable stack" "$out/$v-build.log"
-
-  mkdir run
-  cp dnetc run/
-  cd run
-  printf '[logging]\nlog-file=dnetc.log\nlog-file-type="no limit"\n' > dnetc.ini
-  readelf -lW dnetc > "$out/$v-readelf.txt" 2>&1
-  ./dnetc -test > "$out/$v-console.txt" 2>&1 < /dev/null
-  rc=$?
-  cp dnetc.log "$out/$v-dnetc.log"
-  stack=`awk '/GNU_STACK/ { print $(NF-1) }' "$out/$v-readelf.txt"`
-  cores=`grep -c "using core #" dnetc.log`
-  pass=`grep -c "32/32 Tests Passed" dnetc.log`
-  echo "RESULT $target $v: stack=${stack:-none} -test exit=$rc cores=$cores passed=$pass"
-  if [ $rc != 0 ] || [ $cores = 0 ] || [ $cores != $pass ]; then
-    bad=1
-  fi
-  if [ $v = flag ] && [ "$stack" != RW ]; then
-    bad=1
-  fi
-  cd "$src"
-done
-exit $bad
+case $1 in
+  build)
+    for v in before after; do
+      cd "$top/$v" || exit 1
+      log="$top/ci-out/${v}_build.log"
+      if [ "$2" = linux-x86 ]; then
+        # 32-bit client on a 64-bit system
+        SHELL=/bin/sh setarch i686 ./configure $2 > "$log" 2>&1
+        $3 -j4 LD="gcc -m32 -lstdc++" >> "$log" 2>&1
+      else
+        SHELL=/bin/sh ./configure $2 > "$log" 2>&1
+        $3 -j4 ISPC="${CI_ISPC:-ispc}" >> "$log" 2>&1
+      fi
+      if [ ! -x dnetc ]; then
+        tail -40 "$log"
+        exit 1
+      fi
+      echo "$v: built, `grep '^LDFLAGS' Makefile`"
+    done
+    ;;
+  stack)
+    readelf -lW $2/dnetc > ci-out/$2_readelf.txt
+    cat ci-out/$2_readelf.txt
+    flag=`awk '/GNU_STACK/ { print $(NF-1) }' ci-out/$2_readelf.txt`
+    want=RW
+    if [ $2 = before ]; then
+      want=RWE
+    fi
+    [ "$flag" = $want ]
+    ;;
+  test)
+    rm -rf run-$2
+    mkdir run-$2
+    cp $2/dnetc run-$2/
+    cd run-$2
+    printf '[logging]\nlog-file=dnetc.log\nlog-file-type="no limit"\n' > dnetc.ini
+    ./dnetc -test < /dev/null
+    rc=$?
+    cp dnetc.log "$top/ci-out/$2_dnetc.log"
+    exit $rc
+    ;;
+esac

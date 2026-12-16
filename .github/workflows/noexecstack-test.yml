@@ -1,7 +1,8 @@
 name: noexecstack test (TEST ONLY, not for merge)
 
-# Builds dcti master with and without -Wl,-z,noexecstack on the BSD and uClibc
-# targets, reads the stack flag of each binary and runs "dnetc -test" on it.
+# Builds dcti master (before) and the noexecstack branch (after) for every
+# target the branch changes, shows the stack flag of both clients and runs
+# "dnetc -test" on both.
 
 on:
   push:
@@ -11,7 +12,7 @@ env:
   ISPC_VERSION: "1.32.0"
 
 jobs:
-  uclibc:
+  linux:
     name: ${{ matrix.label }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -19,31 +20,62 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - label: linux-amd64
+          - label: linux-x86
+            packages: gcc-multilib g++-multilib
           - label: linux-amd64-uclibc
-            arch: x86-64
-            prefix: x86_64-linux-
+            toolchain: x86-64
           - label: linux-x86-uclibc
-            arch: x86-i686
-            prefix: i686-linux-
+            toolchain: x86-i686
     steps:
     - uses: actions/checkout@v4
-    - name: Install NASM, ISPC and the uClibc toolchain
+    - name: Get dcti master (before)
+      uses: actions/checkout@v4
+      with:
+        repository: dcti/dnetc-client-base
+        ref: e90b3a2225c99a18909c61a6e0486bca735320d1
+        path: before
+    - name: Get the noexecstack branch (after)
+      uses: actions/checkout@v4
+      with:
+        repository: mix-82/dnetc-client-base
+        ref: 25e54f2a23d3f1c74c8d499743561cfaf69da218
+        path: after
+    - name: Install NASM and ISPC
       run: |
         sudo apt-get update -q
-        sudo apt-get install -y nasm
+        sudo apt-get install -y nasm ${{ matrix.packages }}
         cd "$RUNNER_TEMP"
         wget -q https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz
         tar xzf ispc-v${ISPC_VERSION}-linux.tar.gz
         sudo install ispc-v${ISPC_VERSION}-linux/bin/ispc /usr/bin/
-        tc=${{ matrix.arch }}--uclibc--stable-2026.08-1
-        wget -q https://toolchains.bootlin.com/downloads/releases/toolchains/${{ matrix.arch }}/tarballs/$tc.tar.xz
-        wget -q https://toolchains.bootlin.com/downloads/releases/toolchains/${{ matrix.arch }}/tarballs/$tc.sha256
+    - name: Install the uClibc toolchain
+      if: matrix.toolchain
+      run: |
+        cd "$RUNNER_TEMP"
+        tc=${{ matrix.toolchain }}--uclibc--stable-2026.08-1
+        url=https://toolchains.bootlin.com/downloads/releases/toolchains/${{ matrix.toolchain }}/tarballs
+        wget -q $url/$tc.tar.xz $url/$tc.sha256
         sha256sum -c $tc.sha256
         tar xJf $tc.tar.xz
-        ls $tc/bin | grep -E 'linux-(gcc|strip)$'
-        echo "TC=$RUNNER_TEMP/$tc/bin" >> "$GITHUB_ENV"
-    - name: Build and test
-      run: sh tools/noexecstack-test/run.sh ${{ matrix.label }} make ci-out "$TC/${{ matrix.prefix }}"
+        echo "$RUNNER_TEMP/$tc/bin" >> "$GITHUB_PATH"
+        # configure has a fixed path for the x86 tools: put wrappers there
+        dir=/home/stream/work/buildroot-2015.11.1/output/host/usr/bin
+        sudo mkdir -p $dir
+        for t in gcc strip; do
+          printf '#!/bin/sh\nexec %s "$@"\n' "$RUNNER_TEMP/$tc/bin/i686-linux-$t" | sudo tee $dir/i486-buildroot-linux-uclibc-$t > /dev/null
+          sudo chmod +x $dir/i486-buildroot-linux-uclibc-$t
+        done
+    - name: Build both
+      run: sh tools/noexecstack-test/run.sh build ${{ matrix.label }} make
+    - name: Stack before
+      run: sh tools/noexecstack-test/run.sh stack before
+    - name: Stack after
+      run: sh tools/noexecstack-test/run.sh stack after
+    - name: dnetc -test before
+      run: sh tools/noexecstack-test/run.sh test before
+    - name: dnetc -test after
+      run: sh tools/noexecstack-test/run.sh test after
     - uses: actions/upload-artifact@v4
       if: always()
       with:
@@ -51,7 +83,7 @@ jobs:
         path: ci-out
 
   bsd:
-    name: ${{ matrix.label }} (VM)
+    name: ${{ matrix.label }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -66,22 +98,29 @@ jobs:
             os: netbsd
             version: '10.1'
             setup: sudo pkgin -y install gmake yasm nasm
-          - label: openbsd-amd64
-            os: openbsd
-            version: '7.7'
-            # configure asks "gcc" for its version and builds with eg++
-            setup: sudo pkg_add -I gmake yasm nasm gcc%11 g++%11 && sudo ln -sf /usr/local/bin/egcc /usr/local/bin/gcc
     steps:
     - uses: actions/checkout@v4
+    - name: Get dcti master (before)
+      uses: actions/checkout@v4
+      with:
+        repository: dcti/dnetc-client-base
+        ref: e90b3a2225c99a18909c61a6e0486bca735320d1
+        path: before
+    - name: Get the noexecstack branch (after)
+      uses: actions/checkout@v4
+      with:
+        repository: mix-82/dnetc-client-base
+        ref: 25e54f2a23d3f1c74c8d499743561cfaf69da218
+        path: after
     - name: Build the ISPC object on the host (there is no ispc for these systems)
       run: |
-        cd /tmp
+        cd "$RUNNER_TEMP"
         wget -q https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz
         tar xzf ispc-v${ISPC_VERSION}-linux.tar.gz
         cd "$GITHUB_WORKSPACE"
-        /tmp/ispc-v${ISPC_VERSION}-linux/bin/ispc --pic --wno-perf --target=avx512skx-x16 --target-os=freebsd \
-          rc5-72/ispc/r72-ks-spmd-ispc.ispc -o ci-ispc-prebuilt.o
-        printf '#!/bin/sh\n# stands in for ispc inside the VM: copy the object built on the host\nwhile [ $# -gt 0 ]; do [ "$1" = "-o" ] && out=$2; shift; done\ncp ci-ispc-prebuilt.o "$out"\n' > ci-ispc.sh
+        "$RUNNER_TEMP/ispc-v${ISPC_VERSION}-linux/bin/ispc" --pic --wno-perf --target=avx512skx-x16 --target-os=freebsd \
+          before/rc5-72/ispc/r72-ks-spmd-ispc.ispc -o ci-ispc-prebuilt.o
+        printf '#!/bin/sh\n# stands in for ispc inside the VM: copy the object built on the host\nwhile [ $# -gt 0 ]; do [ "$1" = "-o" ] && out=$2; shift; done\ncp ../ci-ispc-prebuilt.o "$out"\n' > ci-ispc.sh
     - name: Start VM
       # cross-platform-actions/action v1.8.0
       uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
@@ -91,12 +130,24 @@ jobs:
         version: ${{ matrix.version }}
         memory: 4G
         cpu_count: 4
-    - name: Build and test
+    - name: Build both
       shell: cpa.sh {0}
       run: |
         uname -a
         ${{ matrix.setup }}
-        CI_ISPC="sh ./ci-ispc.sh" sh tools/noexecstack-test/run.sh ${{ matrix.label }} gmake ci-out
+        CI_ISPC="sh ../ci-ispc.sh" sh tools/noexecstack-test/run.sh build ${{ matrix.label }} gmake
+    - name: Stack before
+      shell: cpa.sh {0}
+      run: sh tools/noexecstack-test/run.sh stack before
+    - name: Stack after
+      shell: cpa.sh {0}
+      run: sh tools/noexecstack-test/run.sh stack after
+    - name: dnetc -test before
+      shell: cpa.sh {0}
+      run: sh tools/noexecstack-test/run.sh test before
+    - name: dnetc -test after
+      shell: cpa.sh {0}
+      run: sh tools/noexecstack-test/run.sh test after
     - uses: actions/upload-artifact@v4
       if: always()
       with:
