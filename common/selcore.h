@@ -10,6 +10,14 @@
 #include "client.h"
 #include "cputypes.h"
 #include "ccoreio.h"
+
+// most devices one client can use, the CPU counts as one
+#if (CLIENT_CPU == CPU_CUDA) || (CLIENT_CPU == CPU_ATI_STREAM) || (CLIENT_CPU == CPU_OPENCL)
+#define MAX_DEVICES 16
+#else
+#define MAX_DEVICES 1
+#endif
+
 #if defined(HAVE_OGR_CORES) || defined(HAVE_OGR_PASS2)
 #include "ogr.h"
 #endif

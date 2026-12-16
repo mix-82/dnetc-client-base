@@ -217,22 +217,16 @@ const char *selcoreGetDisplayName( unsigned int cont_i, int idx )
 
 /* ===================================================================== */
 
-#if (CLIENT_CPU == CPU_CUDA) || (CLIENT_CPU == CPU_ATI_STREAM) || (CLIENT_CPU == CPU_OPENCL)
-#define SELCORE_DEVICE_SLOTS 128
-#else
-#define SELCORE_DEVICE_SLOTS 1
-#endif
-
 static struct
 {
   int user_cputype[CONTEST_COUNT]; /* what the user has in the ini */
-  int corenum[SELCORE_DEVICE_SLOTS][CONTEST_COUNT]; /* what we map it to, per device */
+  int corenum[MAX_DEVICES][CONTEST_COUNT]; /* what we map it to, per device */
 } selcorestatics;
 static int selcore_initlev = -1; /* not initialized yet */
 
 static int __device_slot(int device)
 {
-  if (device < 0 || device >= SELCORE_DEVICE_SLOTS)
+  if (device < 0 || device >= MAX_DEVICES)
     return 0;
   return device;
 }
@@ -319,7 +313,7 @@ int InitializeCoreTable( int *coretypes ) /* ClientMain calls this */
     for (cont_i = 0; cont_i < CONTEST_COUNT; cont_i++)
     {
       selcorestatics.user_cputype[cont_i] = -1;
-      for (slot = 0; slot < SELCORE_DEVICE_SLOTS; slot++)
+      for (slot = 0; slot < MAX_DEVICES; slot++)
         selcorestatics.corenum[slot][cont_i] = -1;
     }
   }
@@ -336,7 +330,7 @@ int InitializeCoreTable( int *coretypes ) /* ClientMain calls this */
       }
       if (first_time || idx != selcorestatics.user_cputype[cont_i])
       {
-        for (slot = 0; slot < SELCORE_DEVICE_SLOTS; slot++)
+        for (slot = 0; slot < MAX_DEVICES; slot++)
           selcorestatics.corenum[slot][cont_i] = -1; /* got change */
       }
       selcorestatics.user_cputype[cont_i] = idx;

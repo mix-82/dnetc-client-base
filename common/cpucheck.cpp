@@ -2927,6 +2927,9 @@ void GetProcessorInformationStrings( int device, const char ** scpuid, const cha
     if (GetNumberOfDetectedProcessors() > 1)
       maxcpu_s = 2; /* thread 0 is ARM, thread 1 is x86 */
     #endif
+    #if (CLIENT_CPU == CPU_CUDA) || (CLIENT_CPU == CPU_ATI_STREAM) || (CLIENT_CPU == CPU_OPENCL)
+    maxcpu_s = "16"; /* same as MAX_DEVICES */
+    #endif
   }
   #elif (!defined(CORES_SUPPORT_SMP))
     maxcpu_s = "1\n\t(cores are not thread-safe)";

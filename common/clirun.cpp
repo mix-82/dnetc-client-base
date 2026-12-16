@@ -1410,6 +1410,9 @@ static void __resetStaticVars(void)
 
 static int GetMaxCrunchersPermitted( void )
 {
+#if (CLIENT_CPU == CPU_CUDA) || (CLIENT_CPU == CPU_ATI_STREAM) || (CLIENT_CPU == CPU_OPENCL)
+  return ( MAX_DEVICES );
+#endif
 #if (CLIENT_OS == OS_RISCOS) && defined(HAVE_X86_CARD_SUPPORT)
   if (GetNumberOfDetectedProcessors() > 1)
     return 2; /* thread 0 is ARM, thread 1 is x86 */
