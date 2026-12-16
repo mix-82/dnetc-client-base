@@ -123,9 +123,9 @@
 
     To list all of the GPUs detected by the client, run "dnetc -gpuinfo".
 
-    By default the client will try to use all of the available GPUs. The first
-    detected GPU (GPU0) is used as a reference for auto-selection of the
-    crunching cores. All benchmarks and tests will run only on GPU0 by
+    By default the client will try to use all of the available GPUs, up to 16.
+    The first detected GPU (GPU0) is used as a reference for auto-selection of
+    the crunching cores. All benchmarks and tests will run only on GPU0 by
     default. In many cases, all of the GPUs in a system can run the crunching
     core which is automatically selected for GPU0, and their performance on
     this core is also optimal or close to it. In this case, there is no need
