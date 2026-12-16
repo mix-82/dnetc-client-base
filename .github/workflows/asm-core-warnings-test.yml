@@ -1,0 +1,160 @@
+name: asm-core-warnings test (TEST ONLY, not for merge)
+
+# Builds dcti master (before) and the asm-core-warnings branch (after) for
+# every target the branch changes, compares the stack flag and the warnings,
+# and runs the branch's client with -cpuinfo, -test and -stress.
+
+on:
+  push:
+    branches: [ "ci-asm-core-warnings" ]
+
+env:
+  ISPC_VERSION: "1.32.0"
+
+jobs:
+  linux:
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-amd64
+          - label: linux-x86
+            packages: gcc-multilib g++-multilib
+          - label: linux-amd64-uclibc
+            toolchain: x86-64
+          - label: linux-x86-uclibc
+            toolchain: x86-i686
+    steps:
+    - uses: actions/checkout@v4
+    - name: Get dcti master (before)
+      uses: actions/checkout@v4
+      with:
+        repository: dcti/dnetc-client-base
+        ref: e90b3a2225c99a18909c61a6e0486bca735320d1
+        path: before
+    - name: Get the asm-core-warnings branch (after)
+      uses: actions/checkout@v4
+      with:
+        repository: mix-82/dnetc-client-base
+        ref: cdeb28d45393c592f22a13f52160ff4f97e07dde
+        path: after
+    - name: Install NASM and ISPC
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y nasm ${{ matrix.packages }}
+        cd "$RUNNER_TEMP"
+        wget -q https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz
+        tar xzf ispc-v${ISPC_VERSION}-linux.tar.gz
+        sudo install ispc-v${ISPC_VERSION}-linux/bin/ispc /usr/bin/
+    - name: Install the uClibc toolchain
+      if: matrix.toolchain
+      run: |
+        cd "$RUNNER_TEMP"
+        tc=${{ matrix.toolchain }}--uclibc--stable-2026.08-1
+        url=https://toolchains.bootlin.com/downloads/releases/toolchains/${{ matrix.toolchain }}/tarballs
+        wget -q $url/$tc.tar.xz $url/$tc.sha256
+        sha256sum -c $tc.sha256
+        tar xJf $tc.tar.xz
+        echo "$RUNNER_TEMP/$tc/bin" >> "$GITHUB_PATH"
+        # configure has a fixed path for the x86 tools: put wrappers there
+        dir=/home/stream/work/buildroot-2015.11.1/output/host/usr/bin
+        sudo mkdir -p $dir
+        for t in gcc strip; do
+          printf '#!/bin/sh\nexec %s "$@"\n' "$RUNNER_TEMP/$tc/bin/i686-linux-$t" | sudo tee $dir/i486-buildroot-linux-uclibc-$t > /dev/null
+          sudo chmod +x $dir/i486-buildroot-linux-uclibc-$t
+        done
+    - name: Build both
+      run: sh tools/asm-core-warnings-test/run.sh build ${{ matrix.label }} make
+    - name: Compare stack flag and warnings
+      run: sh tools/asm-core-warnings-test/run.sh compare
+    - name: dnetc -cpuinfo
+      run: sh tools/asm-core-warnings-test/run.sh run -cpuinfo
+    - name: dnetc -test
+      run: sh tools/asm-core-warnings-test/run.sh run -test
+    - name: dnetc -stress
+      run: sh tools/asm-core-warnings-test/run.sh run -stress
+    - name: Check the results
+      run: sh tools/asm-core-warnings-test/run.sh check
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: asm-core-warnings-${{ matrix.label }}
+        path: ci-out
+
+  bsd:
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: freebsd-amd64
+            os: freebsd
+            version: '14.3'
+            setup: sudo pkg install -y gmake yasm nasm gcc
+          - label: netbsd-amd64
+            os: netbsd
+            version: '10.1'
+            setup: sudo pkgin -y install gmake yasm nasm
+    steps:
+    - uses: actions/checkout@v4
+    - name: Get dcti master (before)
+      uses: actions/checkout@v4
+      with:
+        repository: dcti/dnetc-client-base
+        ref: e90b3a2225c99a18909c61a6e0486bca735320d1
+        path: before
+    - name: Get the asm-core-warnings branch (after)
+      uses: actions/checkout@v4
+      with:
+        repository: mix-82/dnetc-client-base
+        ref: cdeb28d45393c592f22a13f52160ff4f97e07dde
+        path: after
+    - name: Build the ISPC object on the host (there is no ispc for these systems)
+      run: |
+        cd "$RUNNER_TEMP"
+        wget -q https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz
+        tar xzf ispc-v${ISPC_VERSION}-linux.tar.gz
+        cd "$GITHUB_WORKSPACE"
+        "$RUNNER_TEMP/ispc-v${ISPC_VERSION}-linux/bin/ispc" --pic --wno-perf --target=avx512skx-x16 --target-os=freebsd \
+          before/rc5-72/ispc/r72-ks-spmd-ispc.ispc -o ci-ispc-prebuilt.o
+        printf '#!/bin/sh\n# stands in for ispc inside the VM: copy the object built on the host\nwhile [ $# -gt 0 ]; do [ "$1" = "-o" ] && out=$2; shift; done\ncp ../ci-ispc-prebuilt.o "$out"\n' > ci-ispc.sh
+    - name: Start VM
+      # cross-platform-actions/action v1.8.0
+      uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
+      with:
+        operating_system: ${{ matrix.os }}
+        architecture: x86-64
+        version: ${{ matrix.version }}
+        memory: 4G
+        cpu_count: 4
+    - name: Build both
+      shell: cpa.sh {0}
+      run: |
+        uname -a
+        ${{ matrix.setup }}
+        CI_ISPC="sh ../ci-ispc.sh" sh tools/asm-core-warnings-test/run.sh build ${{ matrix.label }} gmake
+    - name: Compare stack flag and warnings
+      shell: cpa.sh {0}
+      run: sh tools/asm-core-warnings-test/run.sh compare
+    - name: dnetc -cpuinfo
+      shell: cpa.sh {0}
+      run: sh tools/asm-core-warnings-test/run.sh run -cpuinfo
+    - name: dnetc -test
+      shell: cpa.sh {0}
+      run: sh tools/asm-core-warnings-test/run.sh run -test
+    - name: dnetc -stress
+      shell: cpa.sh {0}
+      run: sh tools/asm-core-warnings-test/run.sh run -stress
+    - name: Check the results
+      shell: cpa.sh {0}
+      run: sh tools/asm-core-warnings-test/run.sh check
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: asm-core-warnings-${{ matrix.label }}
+        path: ci-out
