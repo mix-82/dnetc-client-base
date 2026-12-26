@@ -1,0 +1,38 @@
+name: android-arm64-opencl
+
+# Test-only branch: builds the android-arm64-opencl client with the NDK
+# that is installed on the runner. The NDK has no OpenCL headers, so this
+# uses the Khronos ones.
+on:
+  push:
+    branches: [ci-android-opencl]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - name: OpenCL headers
+      run: |
+        git clone -q --depth 1 https://github.com/KhronosGroup/OpenCL-Headers $RUNNER_TEMP/hdr
+        mkdir -p $RUNNER_TEMP/ocl-sdk/include
+        cp -r $RUNNER_TEMP/hdr/CL $RUNNER_TEMP/ocl-sdk/include/
+    - name: Build
+      run: |
+        set -e
+        export PATH=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
+        export OPENCL_SDK=$RUNNER_TEMP/ocl-sdk
+        SHELL=/bin/sh ./configure android-arm64-opencl
+        mkdir -p output
+        make -j4
+        llvm-strip dnetc
+        file dnetc
+    - uses: actions/upload-artifact@v4
+      with:
+        name: dnetc-android-arm64-opencl
+        path: dnetc
