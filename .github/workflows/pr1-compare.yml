@@ -1,0 +1,158 @@
+name: Cruncher spread comparison (TEST ONLY, not for merge)
+
+# Builds master and PR 1 and compares their key rates on several Windows runners.
+# The branch also holds pr1-spread-crunchers.diff in its top folder.
+
+on:
+  push:
+    branches: [ "ci-spread-crunchers" ]
+
+env:
+  ISPC_VERSION: "1.32.0"
+  MASTER_SHA: "b21d7f8f6fd2a239ce8ef49aa8bc86bf6d2a7524"
+
+jobs:
+  build:
+    name: build ${{ matrix.build }} ${{ matrix.arch }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [ master, pr1 ]
+        arch: [ AMD64, x86 ]
+        include:
+          - arch: AMD64
+            vcvars: x64
+          - arch: x86
+            vcvars: x86
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        path: ci
+    - uses: actions/checkout@v4
+      with:
+        repository: dcti/dnetc-client-base
+        ref: ${{ env.MASTER_SHA }}
+        path: src
+    - name: Apply PR 1
+      if: matrix.build == 'pr1'
+      shell: bash
+      run: git -C src apply --ignore-whitespace ../ci/pr1-spread-crunchers.diff && git -C src diff
+    - name: Install YASM and NASM
+      shell: pwsh
+      run: |
+        choco install yasm nasm -y --no-progress
+        # makefile.vc on master calls nasmw for one AMD64 file
+        Copy-Item "C:\Program Files\NASM\nasm.exe" "C:\Program Files\NASM\nasmw.exe"
+        "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Install ISPC
+      shell: pwsh
+      run: |
+        $zip = "$env:RUNNER_TEMP\ispc.zip"
+        Invoke-WebRequest -Uri "https://github.com/ispc/ispc/releases/download/v$env:ISPC_VERSION/ispc-v$env:ISPC_VERSION-windows.zip" -OutFile $zip
+        $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+        if ($hash -ne "148d5cd96abe7501c730d5fbd00f1f0c893b96bfeada38d1811c9b6251e86a5c") { throw "ispc.zip sha256 mismatch: $hash" }
+        Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+        "$env:RUNNER_TEMP\ispc-v$env:ISPC_VERSION-windows\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Build
+      shell: cmd
+      working-directory: src
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.vcvars }} || exit /b 1
+        set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=${{ matrix.arch }} > build.log 2>&1
+        set RC=%ERRORLEVEL%
+        type build.log
+        if not %RC%==0 exit /b 1
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.build }}-${{ matrix.arch }}
+        path: |
+          src/dnetc.exe
+          src/dnetc.com
+          src/build.log
+
+  compare:
+    name: compare ${{ matrix.arch }} ${{ matrix.os }} ${{ matrix.try }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # the CPU model changes from runner to runner
+        os: [ windows-2022, windows-2025 ]
+        arch: [ AMD64 ]
+        try: [ 1, 2, 3, 4 ]
+        include:
+          - os: windows-2022
+            arch: x86
+            try: 1
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: master-${{ matrix.arch }}
+        path: master
+    - uses: actions/download-artifact@v4
+      with:
+        name: pr1-${{ matrix.arch }}
+        path: pr1
+    - name: CPU
+      shell: pwsh
+      run: Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors | Tee-Object cpu.txt
+    - name: -cpuinfo, -test and -stress
+      shell: cmd
+      run: |
+        set BAD=0
+        for %%b in (master pr1) do (
+          cd %%b
+          (echo [logging]& echo log-file=check.log& echo log-file-type="no limit")> dnetc.ini
+          dnetc.com -cpuinfo
+          dnetc.com -test || set BAD=1
+          dnetc.com -stress || set BAD=1
+          cd ..
+        )
+        exit /b %BAD%
+    - name: Timed runs
+      # 2 crunchers = one per core, 4 = one per processor. 2 packets of 2^32 keys per cruncher.
+      shell: pwsh
+      run: |
+        $rows = @()
+        $order = 'master','pr1','pr1','master','master','pr1'
+        foreach ($crunchers in 2, 4) {
+          $i = 0
+          foreach ($b in $order) {
+            $i++
+            $log = "run-$crunchers-$i-$b.log"
+            Set-Content "$b\dnetc.ini" "[logging]`nlog-file=$log`nlog-file-type=`"no limit`"" -Encoding ascii
+            $p = Start-Process -FilePath "$pwd\$b\dnetc.com" -WorkingDirectory "$pwd\$b" -NoNewWindow -PassThru `
+                   -ArgumentList "-runoffline -nodisk -numcpu $crunchers -n $($crunchers * 2)"
+            Start-Sleep 20
+            # which processors are busy
+            $load = (Get-Counter '\Processor(*)\% Processor Time' -SampleInterval 10).CounterSamples |
+                      Where-Object InstanceName -ne '_total' | Sort-Object { [int]$_.InstanceName } |
+                      ForEach-Object { [int]$_.CookedValue }
+            $p.WaitForExit()
+            # dnetc.com can return before the client is done
+            while (Get-Process dnetc* -ErrorAction Ignore) { Start-Sleep 1 }
+            $rates = Select-String -Path "$b\$log" -Pattern '\[([\d.,]+) ([MG])keys/s\]' | ForEach-Object {
+              $f = 1; if ($_.Matches[0].Groups[2].Value -eq 'G') { $f = 1000 }
+              [double]($_.Matches[0].Groups[1].Value -replace ',') * $f }
+            $rows += [pscustomobject]@{ crunchers = $crunchers; run = $i; build = $b
+              rates = $rates -join ' '; load = $load -join ' ' }
+          }
+        }
+        $rows | Format-Table -AutoSize | Out-String -Width 250 | Tee-Object result.txt
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: compare-${{ matrix.arch }}-${{ matrix.os }}-${{ matrix.try }}
+        path: |
+          cpu.txt
+          result.txt
+          master/*.log
+          pr1/*.log
