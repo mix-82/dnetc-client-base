@@ -56,20 +56,31 @@ jobs:
         if not %RC%==0 exit /b 1
         dir dnetc.exe dnetc.com
     - name: Run -cpuinfo, -test and -stress
-      shell: bash
-      # the client is started through its console wrapper dnetc.com
+      # from cmd: started from Git Bash, dnetc.com returns before the client is done
+      shell: cmd
       run: |
-        printf '[logging]\nlog-file=dnetc.log\nlog-file-type="no limit"\n' > dnetc.ini
-        for m in cpuinfo test stress
-        do
-          rc=0
-          ./dnetc.com -$m < /dev/null || rc=$?
-          echo "-$m exit code $rc"
-        done
+        (echo [logging]& echo log-file=dnetc.log& echo log-file-type="no limit")> dnetc.ini
+        set BAD=0
+        dnetc.com -cpuinfo
+        set RC=%ERRORLEVEL%
+        echo -cpuinfo exit code %RC%
+        dnetc.com -test
+        set RC=%ERRORLEVEL%
+        echo -test exit code %RC%
+        if not %RC%==0 set BAD=1
+        dnetc.com -stress
+        set RC=%ERRORLEVEL%
+        echo -stress exit code %RC%
+        if not %RC%==0 set BAD=1
+        exit /b %BAD%
+    - name: Check the log
+      shell: bash
+      run: |
+        cat dnetc.ini
         passed=$(grep -c '32/32 Tests Passed' dnetc.log)
         stress=$(grep -c 'Stress-test . passed' dnetc.log)
         echo "cores that passed -test: $passed, stress tests passed: $stress"
-        ! grep -i 'fail' dnetc.log
+        if grep -i 'fail' dnetc.log; then exit 1; fi
         [ "$passed" -gt 0 ] && [ "$stress" -eq $((passed * 4)) ]
     - uses: actions/upload-artifact@v4
       if: always()
