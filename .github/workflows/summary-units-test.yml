@@ -11,12 +11,14 @@ env:
 
 jobs:
   windows:
-    name: ${{ matrix.label }}
+    name: ${{ matrix.label }} ${{ matrix.side }}
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
+        label: [ win64-amd64, win32-x86 ]
+        side: [ before, after ]
         include:
           - label: win64-amd64
             arch: AMD64
@@ -26,6 +28,15 @@ jobs:
             vcvars: x86
     steps:
     - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Prepare the source (before = PR 87 at ba58b6fe), add the test-only line
+      shell: bash
+      run: |
+        if [ "${{ matrix.side }}" = before ]; then git checkout ba58b6fe -- common/clicdata.cpp plat/win/w32cons.cpp; fi
+        python tools/time-test/add-test-line.py
+        git -c user.name=test -c user.email=test@localhost commit -q -am "TEST ONLY ${{ matrix.side }}"
+        git diff ba58b6fe HEAD -- common plat
     - name: Install YASM and NASM
       shell: pwsh
       run: |
@@ -82,10 +93,33 @@ jobs:
         echo "cores that passed -test: $passed, stress tests passed: $stress"
         if grep -i 'fail' dnetc.log; then exit 1; fi
         [ "$passed" -gt 0 ] && [ "$stress" -eq $((passed * 4)) ]
+    - name: Run 7 packets with the session time just below 2^31 s
+      shell: cmd
+      run: |
+        copy tools\time-test\buff-in.r72 .
+        set TIME_LIMIT=2147483647
+        dnetc.com -numcpu 1 -runbuffers
+        echo exit code %ERRORLEVEL%
+        exit /b 0
+    - name: The same just below 2^32 s, after only
+      if: matrix.side == 'after'
+      shell: cmd
+      run: |
+        mkdir run32
+        copy dnetc.exe run32
+        copy dnetc.com run32
+        copy tools\time-test\buff-in.r72 run32
+        cd run32
+        (echo [logging]& echo log-file=dnetc.log& echo log-file-type="no limit")> dnetc.ini
+        set TIME_LIMIT=4294967295
+        dnetc.com -numcpu 1 -runbuffers
+        echo exit code %ERRORLEVEL%
+        exit /b 0
     - uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: summary-units-${{ matrix.label }}
+        name: session-time-${{ matrix.label }}-${{ matrix.side }}
         path: |
           build.log
           dnetc.log
+          run32/dnetc.log
