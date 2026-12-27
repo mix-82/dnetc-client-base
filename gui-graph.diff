@@ -1,17 +1,22 @@
 diff --git a/plat/win/w32cons.cpp b/plat/win/w32cons.cpp
-index 7d984ab0..7b6c9176 100644
+index 7d984ab0..f6613bb0 100644
 --- a/plat/win/w32cons.cpp
 +++ b/plat/win/w32cons.cpp
-@@ -2713,7 +2713,7 @@ LRESULT CALLBACK __w16GraphView( HWND dialog, UINT msg, WPARAM wParam, LPARAM lP
+@@ -2708,12 +2708,11 @@ LRESULT CALLBACK __w16GraphView( HWND dialog, UINT msg, WPARAM wParam, LPARAM lP
+           else
+           {
+             wtimelo = (wtimelo / 1000)+(wtimehi * 1000);
+-            ctimelo = ((ctimelo+499) / 1000)+(ctimehi * 1000);
+             if (wtimelo)
              {
                if (dd->effmax == 1000 && GetNumberOfDetectedProcessors() > 1)
                  dd->effmax *= GetNumberOfDetectedProcessors();
 -              efficiency = (((unsigned long)ctimelo) * 1000ul)/wtimelo;
-+              efficiency = (unsigned long)(((ui64)ctimelo * 1000)/wtimelo);
++              efficiency = (unsigned long)((((ui64)ctimehi * 1000000) + ctimelo)/wtimelo);
                if (efficiency > dd->effmax)
                  efficiency = dd->effmax;
              }
-@@ -3433,8 +3433,8 @@ LRESULT CALLBACK __w16GraphView( HWND dialog, UINT msg, WPARAM wParam, LPARAM lP
+@@ -3433,8 +3432,8 @@ LRESULT CALLBACK __w16GraphView( HWND dialog, UINT msg, WPARAM wParam, LPARAM lP
                  else
                  {
                    unsigned long z = y;

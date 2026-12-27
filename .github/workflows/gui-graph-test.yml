@@ -1,6 +1,6 @@
 name: GUI graph build (TEST ONLY, not for merge)
 
-# commit = master with gui-graph.diff, which is commit f2d1e494 (branch gui-graph-overflow).
+# commit = master with gui-graph.diff, which is commit 4f4d5ad3 (branch gui-graph-overflow).
 # Builds the Windows clients and runs -cpuinfo, -test and -stress.
 
 on:
