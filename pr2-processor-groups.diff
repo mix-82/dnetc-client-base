@@ -1,8 +1,8 @@
 diff --git a/common/clirun.cpp b/common/clirun.cpp
-index c9b683f..a5ae68c 100644
+index c9b683f..e48d658 100644
 --- a/common/clirun.cpp
 +++ b/common/clirun.cpp
-@@ -319,9 +319,35 @@ void Go_mt( void * parm )
+@@ -319,9 +319,40 @@ void Go_mt( void * parm )
        {
          // spread the crunchers over all processors
          unsigned int cpu = threadnum * GetNumberOfDetectedProcessors() / numthreads;
@@ -12,13 +12,18 @@ index c9b683f..a5ae68c 100644
 +        #if (CLIENT_OS == OS_WIN64) && (CLIENT_CPU != CPU_OPENCL)
 +        typedef DWORD (WINAPI *getcountT)(WORD);
 +        typedef BOOL (WINAPI *setgroupT)(HANDLE, const GROUP_AFFINITY *, GROUP_AFFINITY *);
++        typedef BOOL (WINAPI *getgroupsT)(HANDLE, USHORT *, USHORT *);
 +        HMODULE hKernel = GetModuleHandle("kernel32.dll");
 +        getcountT getcount = (getcountT)GetProcAddress(hKernel, "GetActiveProcessorCount");
 +        setgroupT setgroup = (setgroupT)GetProcAddress(hKernel, "SetThreadGroupAffinity");
-+        if (getcount && setgroup && getcount(ALL_PROCESSOR_GROUPS) > getcount(0))
++        getgroupsT getgroups = (getgroupsT)GetProcAddress(hKernel, "GetProcessGroupAffinity");
++        if (getcount && setgroup && getgroups && getcount(ALL_PROCESSOR_GROUPS) > getcount(0))
 +        {
 +          // more than one processor group, keep an affinity set by the user
-+          if (LProcessAffinity == LSystemAffinity)
++          USHORT groups = 0;
++          getgroups(GetCurrentProcess(), &groups, NULL);
++          if (groups > 1 || (LProcessAffinity == LSystemAffinity &&
++              !GetProcAddress(hKernel, "SetThreadSelectedCpuSetMasks")))
 +          {
 +            GROUP_AFFINITY affinity;
 +            memset(&affinity, 0, sizeof(affinity));
