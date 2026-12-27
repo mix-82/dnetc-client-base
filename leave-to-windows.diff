@@ -1,0 +1,28 @@
+--- a/common/clirun.cpp
++++ b/common/clirun.cpp
+@@ -313,7 +313,7 @@
+ 
+     osver.dwOSVersionInfoSize = sizeof(OSVERSIONINFO);
+     GetVersionEx(&osver);
+-    if ((VER_PLATFORM_WIN32_NT == osver.dwPlatformId) && (numthreads > 1))
++    if ((VER_PLATFORM_WIN32_NT == osver.dwPlatformId) && (numthreads > 1) && (numthreads <= 64))
+     {
+       if (GetProcessAffinityMask(GetCurrentProcess(), &LProcessAffinity, &LSystemAffinity))
+       {
+--- a/common/cpucheck.cpp
++++ b/common/cpucheck.cpp
+@@ -168,6 +168,14 @@
+       SYSTEM_INFO systeminfo;
+       GetSystemInfo(&systeminfo);
+       cpucount = systeminfo.dwNumberOfProcessors;
++      #if (CLIENT_OS == OS_WIN64)
++      // Windows 11 and Server 2022 can use all processor groups
++      typedef DWORD (WINAPI *getcountT)(WORD);
++      HMODULE hKernel = GetModuleHandle("kernel32.dll");
++      getcountT getcount = (getcountT)GetProcAddress(hKernel, "GetActiveProcessorCount");
++      if (getcount && GetProcAddress(hKernel, "SetThreadSelectedCpuSetMasks"))
++        cpucount = getcount(ALL_PROCESSOR_GROUPS);
++      #endif
+       if (cpucount < 1)
+         cpucount = -1;
+     }

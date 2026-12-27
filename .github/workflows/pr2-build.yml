@@ -1,6 +1,6 @@
 name: Processor groups build (TEST ONLY, not for merge)
 
-# Builds master with PR 1 and PR 2 for win64-amd64 and win32-x86, and runs -cpuinfo, -test and -stress.
+# Builds master with leave-to-windows.diff for win64-amd64 and win32-x86, and runs -cpuinfo, -test and -stress.
 
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [ pr2 ]
+        build: [ leave ]
         arch: [ AMD64, x86 ]
         include:
           - arch: AMD64
@@ -34,11 +34,10 @@ jobs:
         repository: dcti/dnetc-client-base
         ref: ${{ env.MASTER_SHA }}
         path: src
-    - name: Apply PR 1 and PR 2
+    - name: Apply the change
       shell: bash
       run: |
-        git -C src apply --ignore-whitespace ../ci/pr1-spread-crunchers.diff
-        git -C src apply --ignore-whitespace ../ci/pr2-processor-groups.diff
+        git -C src apply --ignore-whitespace ../ci/leave-to-windows.diff
         git -C src diff
     - name: Install YASM and NASM
       shell: pwsh
