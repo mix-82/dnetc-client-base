@@ -96,7 +96,7 @@ jobs:
     - name: Run 7 packets with the session time just below 2^31 s
       shell: cmd
       run: |
-        copy tools\time-test\buff-in.r72 .
+        copy tools\time-test\buff-in.r72 . || exit /b 1
         set TIME_LIMIT=2147483647
         dnetc.com -numcpu 1 -runbuffers
         echo exit code %ERRORLEVEL%
@@ -108,13 +108,19 @@ jobs:
         mkdir run32
         copy dnetc.exe run32
         copy dnetc.com run32
-        copy tools\time-test\buff-in.r72 run32
+        copy tools\time-test\buff-in.r72 run32 || exit /b 1
         cd run32
         (echo [logging]& echo log-file=dnetc.log& echo log-file-type="no limit")> dnetc.ini
         set TIME_LIMIT=4294967295
         dnetc.com -numcpu 1 -runbuffers
         echo exit code %ERRORLEVEL%
         exit /b 0
+    - name: Check that all packets were run
+      shell: bash
+      run: |
+        for f in dnetc.log $(ls run32/dnetc.log 2>/dev/null); do
+          n=$(grep -a -c 'Summary: ' $f); echo "$f: $n summaries"; [ "$n" -eq 7 ] || exit 1
+        done
     - uses: actions/upload-artifact@v4
       if: always()
       with:
