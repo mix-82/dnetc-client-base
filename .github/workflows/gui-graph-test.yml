@@ -1,6 +1,6 @@
 name: GUI graph build (TEST ONLY, not for merge)
 
-# before = master, after = master with gui-graph.diff, after87 = PR 87 with gui-graph.diff.
+# commit = master with gui-graph.diff, which is commit f2d1e494 (branch gui-graph-overflow).
 # Builds the Windows clients and runs -cpuinfo, -test and -stress.
 
 on:
@@ -19,11 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: before, arch: AMD64, vcvars: x64, repo: dcti/dnetc-client-base, sha: "b21d7f8f6fd2a239ce8ef49aa8bc86bf6d2a7524" }
-          - { build: after, arch: AMD64, vcvars: x64, repo: dcti/dnetc-client-base, sha: "b21d7f8f6fd2a239ce8ef49aa8bc86bf6d2a7524" }
-          - { build: before, arch: x86, vcvars: x86, repo: dcti/dnetc-client-base, sha: "b21d7f8f6fd2a239ce8ef49aa8bc86bf6d2a7524" }
-          - { build: after, arch: x86, vcvars: x86, repo: dcti/dnetc-client-base, sha: "b21d7f8f6fd2a239ce8ef49aa8bc86bf6d2a7524" }
-          - { build: after87, arch: AMD64, vcvars: x64, repo: mix-82/dnetc-client-base, sha: "669b792572c82eb471a8b52931fc4cef5d2e2236" }
+          - { build: commit, arch: AMD64, vcvars: x64, repo: dcti/dnetc-client-base, sha: "b21d7f8f6fd2a239ce8ef49aa8bc86bf6d2a7524" }
+          - { build: commit, arch: x86, vcvars: x86, repo: dcti/dnetc-client-base, sha: "b21d7f8f6fd2a239ce8ef49aa8bc86bf6d2a7524" }
     steps:
     - uses: actions/checkout@v4
       with:
