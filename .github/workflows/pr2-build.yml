@@ -1,6 +1,6 @@
 name: Processor groups build (TEST ONLY, not for merge)
 
-# Builds master with leave-to-windows.diff for win64-amd64 and win32-x86, and runs -cpuinfo, -test and -stress.
+# Builds master with zebe.diff for win64-amd64 and win32-x86, and runs -cpuinfo, -test and -stress.
 
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [ leave ]
+        build: [ zebe ]
         arch: [ AMD64, x86 ]
         include:
           - arch: AMD64
@@ -37,7 +37,7 @@ jobs:
     - name: Apply the change
       shell: bash
       run: |
-        git -C src apply --ignore-whitespace ../ci/leave-to-windows.diff
+        git -C src apply --ignore-whitespace ../ci/zebe.diff
         git -C src diff
     - name: Install YASM and NASM
       shell: pwsh
