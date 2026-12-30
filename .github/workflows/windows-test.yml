@@ -1,0 +1,127 @@
+name: Six-hour buffer on Windows (TEST ONLY, not for merge)
+
+# Builds master, PR 92 and PR 92 with a stand-in for the network code. The
+# stand-in hands out made-up packets and connects to nothing.
+
+on:
+  push:
+    branches: [ "ci-fetch-six-hours" ]
+
+env:
+  ISPC_VERSION: "1.32.0"
+  MASTER_SHA: "37bbab72a4c23d029e3af80f0bfbcf401cd60290"
+  PR_SHA: "8be22b0c"
+
+jobs:
+  build:
+    name: build and cases ${{ matrix.arch }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: AMD64
+            vcvars: x64
+          - arch: x86
+            vcvars: x86
+    steps:
+    - name: Keep the line endings
+      shell: bash
+      run: git config --global core.autocrlf false
+    - uses: actions/checkout@v4
+      with:
+        path: ci
+        fetch-depth: 0
+    - name: Make the three source folders
+      shell: bash
+      run: |
+        for n in master pr test; do mkdir $n; done
+        git -C ci archive $MASTER_SHA | tar -x -C master
+        git -C ci archive $PR_SHA | tar -x -C pr
+        git -C ci archive $PR_SHA | tar -x -C test
+        cd test && git init -q . && git apply ../ci/ci-test/test-only-network.patch && cd ..
+        diff -rq pr/common test/common || true
+    - name: Install YASM and NASM
+      shell: pwsh
+      run: |
+        choco install yasm nasm -y --no-progress
+        Copy-Item "C:\Program Files\NASM\nasm.exe" "C:\Program Files\NASM\nasmw.exe"
+        "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Install ISPC
+      shell: pwsh
+      run: |
+        $zip = "$env:RUNNER_TEMP\ispc.zip"
+        Invoke-WebRequest -Uri "https://github.com/ispc/ispc/releases/download/v$env:ISPC_VERSION/ispc-v$env:ISPC_VERSION-windows.zip" -OutFile $zip
+        $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+        if ($hash -ne "148d5cd96abe7501c730d5fbd00f1f0c893b96bfeada38d1811c9b6251e86a5c") { throw "ispc.zip sha256 mismatch: $hash" }
+        Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+        "$env:RUNNER_TEMP\ispc-v$env:ISPC_VERSION-windows\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Build
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.vcvars }} || exit /b 1
+        set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
+        for %%n in (master pr test) do (
+          pushd %%n
+          if not exist output mkdir output
+          nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=${{ matrix.arch }} > build.log 2>&1 || (type build.log & exit /b 1)
+          popd
+        )
+    - name: Compare the compiler warnings with master
+      shell: bash
+      run: |
+        for n in master pr test; do echo "$n: $(grep -c ' warning ' $n/build.log) warnings"; done
+        list() { grep ' warning ' $1/build.log | sed -E 's/\([0-9,]+\)/()/' | sort | uniq -c; }
+        diff <(list master) <(list pr) && echo "same warnings as master"  || true
+    - name: -cpuinfo and -test on PR 92
+      shell: cmd
+      working-directory: pr
+      run: |
+        (echo [logging]& echo log-file=check.log& echo log-file-type="no limit")> dnetc.ini
+        dnetc.com -cpuinfo
+        dnetc.com -test || exit /b 1
+    - name: Calculated cases
+      shell: bash
+      run: python ci/ci-test/run.py test/dnetc.com table
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: build-${{ matrix.arch }}
+        path: |
+          test/dnetc.exe
+          test/dnetc.com
+          */build.log
+          pr/check.log
+          run-table/*.log
+
+  live:
+    name: ${{ matrix.test }} ${{ matrix.arch }}
+    needs: build
+    if: always()
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [ AMD64, x86 ]
+        test: [ normal, feeder ]
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        path: ci
+    - uses: actions/download-artifact@v4
+      with:
+        name: build-${{ matrix.arch }}
+        path: built
+    - name: Run
+      shell: bash
+      run: python ci/ci-test/run.py built/test/dnetc.com ${{ matrix.test }}
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.test }}-${{ matrix.arch }}
+        path: |
+          run-*/*.log
+          run-*/*.txt

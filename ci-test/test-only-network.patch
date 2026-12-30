@@ -1,0 +1,424 @@
+--- a/common/buffbase.cpp
++++ b/common/buffbase.cpp
+@@ -1082,6 +1082,22 @@
+   }
+ }
+ 
++// TEST ONLY, never commit
++void TestSetSent( u32 start, long packets, double units )
++{
++  sentwork.start = start;
++  sentwork.packets = packets;
++  sentwork.swucount = (ui64)units;
++}
++
++// one update at the given time, whatever is in the out-buffer now was not sent
++void TestCountSent( Client *client, u32 now, long packets, unsigned long swucount, u32 *start, double *units )
++{
++  __count_sent( client, now, packets, swucount );
++  *start = sentwork.start;
++  *units = (double)sentwork.swucount;
++}
++
+ // 6 hours of work in 1/100 stats units, 0 if the rate is not known yet
+ unsigned int BufferGetAverageWork( Client *client, unsigned int numcrunchers )
+ {
+--- a/common/buffpub.cpp
++++ b/common/buffpub.cpp
+@@ -171,9 +171,394 @@
+ 
+ /* --------------------------------------------------------------------- */
+ 
+-int BufferNetUpdate(Client *,int, int, int, char *)
++// TEST ONLY, never commit. Stands in for the network code: hands out made-up
++// packets and throws finished ones away. Same order as the real client,
++// fetch first and then send.
++//   AUTOSCALE_TABLE=<limit>  check a list of cases, print PASS/FAIL and exit
++//   AUTOSCALE_PKTS=<n>       "server" gives at most n packets per fetch
++//   AUTOSCALE_UNITS=<n>      size of those packets (default 1)
++//   AUTOSCALE_FAIL=<n>       sending fails in the n-th update
++//   AUTOSCALE_HALF=<n>       only half is sent in the n-th update
++#include "clicdata.h"
++#include "clitime.h"
++#include "triggers.h"
++#include <sys/stat.h>
++#include "random.h"
++#include "rsadata.h"
++#include "version.h"
++
++void TestSetSent(u32 start, long packets, double units);
++void TestCountSent(Client *client, u32 now, long packets, unsigned long swucount, u32 *start, double *units);
++
++static void test_make_packet(WorkRecord *data, unsigned int units, int finished)
++{
++  memset((void *)data, 0, sizeof(WorkRecord));
++  data->work.bigcrypto.key.hi = 1343 >> 4;
++  data->work.bigcrypto.key.mid = (Random(NULL, 0) & 0x0ffffc00) | ((1343 & 0x0f) << 28);
++  data->work.bigcrypto.iv.lo = RC572_IVLO;
++  data->work.bigcrypto.iv.hi = RC572_IVHI;
++  data->work.bigcrypto.cypher.lo = RC572_CYPHERLO;
++  data->work.bigcrypto.cypher.hi = RC572_CYPHERHI;
++  data->work.bigcrypto.plain.lo = RC572_PLAINLO;
++  data->work.bigcrypto.plain.hi = RC572_PLAINHI;
++  data->work.bigcrypto.iterations.hi = units;
++  data->work.bigcrypto.randomsubspace = 0xffff;
++  data->resultcode = (finished ? RESULT_NOTHING : RESULT_WORKING);
++  data->contest = RC5_72;
++  data->cpu = CLIENT_CPU;
++  data->os = CLIENT_OS;
++  data->build = CLIENT_VERSION;
++  strcpy(data->id, "rc5@distributed.net");
++}
++
++static unsigned long test_send_all(Client *client)
++{
++  unsigned long count = 0;
++  WorkRecord data;
++  while (GetBufferCount(client, RC5_72, 1, NULL) > 0 &&
++         GetBufferRecord(client, &data, RC5_72, -1, 1) >= 0)
++  {
++    count++;
++  }
++  return count;
++}
++
++static void test_table(Client *client, unsigned long limit)
+ {
+-  return 0; /* nothing done */
++  // ago: seconds since counting started, 0 = not started
++  static const struct
++  {
++    const char *name;
++    int crunchers;
++    int threshold;
++    unsigned int ago;
++    unsigned int sentpackets;
++    unsigned int sentunits;
++    unsigned int packets; // waiting to be sent
++    unsigned int units;
++    int nodisk;
++    unsigned long expect;
++  } cases[] = {
++    { "first start",                          4,  0,  0,   0,  0,   0,    0, 0,      96 },
++    { "restart, old work not sent yet",       4,  0,  0,   0,  0,  20,  100, 0,      96 },
++    { "normal, 0.43 Gkeys/s",                 4,  0, 10,   0,  0,  16,    1, 0,    2160 },
++    { "normal, 21.5 Gkeys/s",                 4,  0, 10,   0,  0,  16,   50, 0,  108000 },
++    { "half sent before, half waiting",       4,  0, 10, 100, 25,  16,   25, 0,  108000 },
++    { "all sent, nothing waiting",            4,  0, 10, 100, 50,   0,    0, 0,  108000 },
++    { "15 packets for 4 crunchers, too few",  4,  0, 10,   0,  0,  15,   50, 0,      96 },
++    { "one 64-unit packet just after a fetch", 4, 0, 10,   0,  0,   1,   64, 0,      96 },
++    { "restarted Pi, 4 nearly done packets",  4,  0, 10,   0,  0,   4,  256, 0,      96 },
++    { "below the floor",                    128,  0, 10, 600,  1,   0,    0, 0,    3072 },
++    { "nothing finished yet",                 4,  0, 10,   0,  0,   0,    0, 0,      96 },
++    { "above the limit",                      4,  0, 10,   0,  0,  16, 1000, 0, 2160000 },
++    { "impossible rate",                      4,  0, 10, 100, 9000000, 0, 0, 0, 2160000 },
++    { "work threshold set by the user",       4, 50, 10,   0,  0,  16,   50, 0,      50 },
++    { "normal, buffers in memory",            4,  0, 10,   0,  0,  16,   50, 1,  108000 },
++    { "feeding fast clients, 1 cruncher",     1,  0, 10,   0,  0,   4,   50, 0,  108000 }
++  };
++  unsigned int i;
++  int failed = 0;
++  struct timeval now, after;
++  int numcpu = client->numcpu;
++  int inthreshold = client->inthreshold[RC5_72];
++  int nodisk = client->nodiskbuffers;
++
++  do
++  {
++    CliClock(&now);
++  } while (now.tv_sec < 13);
++  for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
++  {
++    unsigned long asked, expect = cases[i].expect;
++    unsigned int k;
++    client->numcpu = cases[i].crunchers;
++    client->inthreshold[RC5_72] = cases[i].threshold;
++    client->nodiskbuffers = cases[i].nodisk;
++    test_send_all(client);
++    for (k = 0; k < cases[i].packets; k++) // the first one carries all units
++    {
++      WorkRecord data;
++      test_make_packet(&data, ((k == 0) ? (cases[i].units) : (0)), 1);
++      PutBufferRecord(client, &data);
++    }
++    do // again if the clock ticked in between
++    {
++      u32 start = 0;
++      CliClock(&now);
++      if (cases[i].ago != 0)
++      {
++        start = now.tv_sec - cases[i].ago;
++      }
++      TestSetSent(start, cases[i].sentpackets, cases[i].sentunits * 100.0);
++      asked = BufferReComputeUnitsToFetch(client, RC5_72) / 100;
++      CliClock(&after);
++    } while (now.tv_sec != after.tv_sec);
++    if (expect > limit)
++    {
++      expect = limit;
++    }
++    if (asked != expect)
++    {
++      failed++;
++    }
++    Log("TEST %s: %s: asks for %lu, expected %lu\n",
++        ((asked == expect) ? ("PASS") : ("FAIL")), cases[i].name, asked, expect);
++    test_send_all(client);
++  }
++  // 45 packets of 1 unit are finished before an update, some are left after it
++  {
++    static const struct { const char *name; u32 start; unsigned int left; unsigned int counted; u32 newstart; } sends[] = {
++      { "all 45 sent", 1000, 0, 45, 1000 }, { "30 of 45 sent", 1000, 15, 30, 1000 },
++      { "nothing sent", 1000, 45, 0, 1000 }, { "sent, but a new one was finished", 1000, 1, 44, 1000 },
++      { "first update, all sent", 0, 0, 0, 5000 }, { "first update, 15 left", 0, 15, 0, 0 } };
++    unsigned int s;
++    for (s = 0; s < sizeof(sends) / sizeof(sends[0]); s++)
++    {
++      u32 start;
++      double units;
++      unsigned int k;
++      test_send_all(client);
++      for (k = 0; k < sends[s].left; k++)
++      {
++        WorkRecord data;
++        test_make_packet(&data, 1, 1);
++        PutBufferRecord(client, &data);
++      }
++      TestSetSent(sends[s].start, 0, 0);
++      TestCountSent(client, 5000, 45, 4500, &start, &units);
++      int ok = (units == sends[s].counted * 100.0 && start == sends[s].newstart);
++      if (!ok)
++      {
++        failed++;
++      }
++      i++;
++      Log("TEST %s: %s: counted %.0f, expected %u, start %lu\n", (ok ? "PASS" : "FAIL"),
++          sends[s].name, units / 100, sends[s].counted, (unsigned long)start);
++    }
++    test_send_all(client);
++  }
++  // halving while some work is still waiting: the rate must not change
++  {
++    static const struct { unsigned int sent; unsigned int left; int halved; } half[] = {
++      { 1000, 0, 1 }, { 800, 200, 1 }, { 501, 499, 1 }, { 500, 500, 0 }, { 200, 800, 0 } };
++    unsigned int h;
++    for (h = 0; h < sizeof(half) / sizeof(half[0]); h++)
++    {
++      u32 start;
++      double units, before, after;
++      WorkRecord data;
++      test_send_all(client);
++      test_make_packet(&data, half[h].left, 1);
++      PutBufferRecord(client, &data);
++      TestSetSent(1, 100, half[h].sent * 100.0);
++      TestCountSent(client, 90001, 1, half[h].left * 100, &start, &units);
++      before = (half[h].sent + half[h].left) * 100.0 / 90000;
++      after = (units + half[h].left * 100.0) / (90001 - start);
++      int ok = (after > before * 0.999 && after < before * 1.001 && ((start != 1) == (half[h].halved != 0)));
++      if (!ok)
++      {
++        failed++;
++      }
++      i++;
++      Log("TEST %s: a day, sent %u, waiting %u: rate %.4f before, %.4f after, %s\n", (ok ? "PASS" : "FAIL"),
++          half[h].sent, half[h].left, before, after, ((start != 1) ? "halved" : "not halved"));
++    }
++  }
++  // no connection for 10 days, 1 unit is finished every second, a try every hour
++  {
++    u32 start = 1, hour;
++    double units = 0, worst = 0;
++    TestSetSent(1, 100, 0);
++    for (hour = 1; hour <= 240; hour++)
++    {
++      double rate;
++      WorkRecord data;
++      test_send_all(client);
++      test_make_packet(&data, hour * 3600, 1);
++      PutBufferRecord(client, &data);
++      TestCountSent(client, 1 + hour * 3600, 1, hour * 360000, &start, &units);
++      rate = (units / 100 + hour * 3600.0) / (1 + hour * 3600 - start);
++      if (rate > worst)
++      {
++        worst = rate;
++      }
++    }
++    int ok = (worst > 0.999 && worst < 1.001);
++    if (!ok)
++    {
++      failed++;
++    }
++    i++;
++    Log("TEST %s: 10 days without a connection: highest rate %.3f, expected 1.000\n", (ok ? "PASS" : "FAIL"), worst);
++  }
++#if (CLIENT_OS != OS_WIN64) && (CLIENT_OS != OS_WIN32)
++  // the out-buffer cannot be read after an update
++  {
++    u32 start;
++    double units;
++    int ok;
++    test_send_all(client);
++    chmod("buff-out.r72", 0);
++    TestSetSent(1000, 0, 0);
++    TestCountSent(client, 5000, 45, 4500, &start, &units);
++    ok = (units == 0);
++    TestSetSent(0, 0, 0);
++    TestCountSent(client, 5000, 0, 0, &start, &units);
++    ok = (ok && start == 0);
++    chmod("buff-out.r72", 0644);
++    if (!ok)
++    {
++      failed++;
++    }
++    i++;
++    Log("TEST %s: out-buffer cannot be read: nothing counted, clock not started\n", (ok ? "PASS" : "FAIL"));
++  }
++#endif
++  // buffers in memory: full at 20,000 packets, and not full any more when empty
++  {
++    unsigned long full, empty;
++    long k = 0;
++    WorkRecord data;
++    client->nodiskbuffers = 1;
++    client->numcpu = 4;
++    client->inthreshold[RC5_72] = 200000;
++    while (BufferReComputeUnitsToFetch(client, RC5_72) > 0 && k < 30000)
++    {
++      test_make_packet(&data, 1, 0);
++      if (PutBufferRecord(client, &data) < 0)
++      {
++        break;
++      }
++      k++;
++    }
++    full = BufferReComputeUnitsToFetch(client, RC5_72) / 100;
++    while (GetBufferRecord(client, &data, RC5_72, -1, 0) >= 0)
++    {
++      ;
++    }
++    empty = BufferReComputeUnitsToFetch(client, RC5_72) / 100;
++    int ok = (k >= 19800 && k <= 20000 && full == 0 && empty == 200000);
++    if (!ok)
++    {
++      failed++;
++    }
++    i++;
++    Log("TEST %s: memory buffer was full: held %ld packets, then asks for %lu, when empty for %lu\n",
++        (ok ? "PASS" : "FAIL"), k, full, empty);
++  }
++  // halving after 24 hours: 21 Gkeys/s is 1,760,200 hundredths an hour
++  {
++    static const struct { u32 now; double units; int halved; } days[] = {
++      { 23 * 3600, 21.0 * 1760200, 0 }, { 24 * 3600, 22.0 * 1760200, 0 },
++      { 24 * 3600 + 2, 22.0 * 1760200, 1 }, { 40 * 3600, 38.0 * 1760200, 1 } };
++    unsigned int d;
++    test_send_all(client);
++    for (d = 0; d < sizeof(days) / sizeof(days[0]); d++)
++    {
++      u32 start;
++      double units, before, rate;
++      TestSetSent(1, 100, days[d].units);
++      TestCountSent(client, days[d].now, 10, 2 * 1760200, &start, &units);
++      before = (days[d].units + 2 * 1760200) / (days[d].now - 1);
++      rate = units / (days[d].now - start);
++      int ok = (rate > before * 0.9999 && rate < before * 1.0001 && ((start != 1) == (days[d].halved != 0)));
++      if (!ok)
++      {
++        failed++;
++      }
++      i++;
++      Log("TEST %s: %lu seconds, %s: rate %.1f before, %.1f after, time left %lu\n", (ok ? "PASS" : "FAIL"),
++          (unsigned long)days[d].now, (days[d].halved ? "halved" : "not halved"), before, rate, (unsigned long)(days[d].now - start));
++    }
++  }
++  TestSetSent(0, 0, 0);
++  client->numcpu = numcpu;
++  client->inthreshold[RC5_72] = inthreshold;
++  client->nodiskbuffers = nodisk;
++  Log("TEST table done, %u cases, %d failed\n", i, failed);
++}
++
++int BufferNetUpdate(Client *client, int flags, int, int, char *)
++{
++  static int updates = 0;
++  const char *p = getenv("AUTOSCALE_TABLE");
++  int did = 0;
++  struct timeval now;
++  unsigned long in = 0, done = 0, asked;
++  long packets;
++
++  if (p)
++  {
++    test_table(client, (unsigned long)atol(p));
++    RaiseExitRequestTrigger();
++    return 0;
++  }
++  updates++;
++  GetBufferCount(client, RC5_72, 0, &in);
++  packets = GetBufferCount(client, RC5_72, 1, &done);
++  CliClock(&now);
++  asked = BufferReComputeUnitsToFetch(client, RC5_72);
++  Log("TEST update: now %lu finished %ld packets %lu units in-buffer %lu asks for %lu\n",
++      (unsigned long)now.tv_sec, packets, done / 100, in / 100, asked / 100);
++  if ((flags & BUFFERUPDATE_FETCH) != 0)
++  {
++    unsigned long got = 0, maxpkts = 0, units = 1;
++    p = getenv("AUTOSCALE_PKTS");
++    if (p)
++    {
++      maxpkts = (unsigned long)atol(p);
++    }
++    p = getenv("AUTOSCALE_UNITS");
++    if (p)
++    {
++      units = (unsigned long)atol(p);
++    }
++    while (BufferReComputeUnitsToFetch(client, RC5_72) > 0 &&
++           (maxpkts == 0 || got < maxpkts))
++    {
++      WorkRecord data;
++      test_make_packet(&data, (unsigned int)units, 0);
++      if (PutBufferRecord(client, &data) < 0)
++      {
++        break;
++      }
++      got++;
++    }
++    Log("TEST fetch: got %lu packets of %lu units\n", got, units);
++    if (got > 0)
++    {
++      did |= BUFFERUPDATE_FETCH;
++    }
++  }
++  if ((flags & BUFFERUPDATE_FLUSH) != 0)
++  {
++    p = getenv("AUTOSCALE_FAIL");
++    if (p && atoi(p) == updates)
++    {
++      Log("TEST send: failed\n");
++    }
++    else if (getenv("AUTOSCALE_HALF") && atoi(getenv("AUTOSCALE_HALF")) == updates)
++    {
++      long k;
++      WorkRecord data;
++      for (k = 0; k < packets / 2; k++)
++      {
++        GetBufferRecord(client, &data, RC5_72, -1, 1);
++      }
++      Log("TEST send: %ld of %ld packets\n", k, packets);
++      did |= BUFFERUPDATE_FLUSH;
++    }
++    else
++    {
++      unsigned long count = test_send_all(client);
++      Log("TEST send: %lu packets\n", count);
++      if (count > 0)
++      {
++        did |= BUFFERUPDATE_FLUSH;
++      }
++    }
++  }
++  return did;
+ }		    
+ 
+ /* --------------------------------------------------------------------- */
