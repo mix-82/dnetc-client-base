@@ -1,7 +1,7 @@
 name: Processor names (TEST ONLY, not for merge)
 
-# Builds the client with the processor name change on every free GitHub machine,
-# runs it for a minute on one thread and prints the client's log.
+# Builds master and the processor name change on every free GitHub machine, runs
+# -cpuinfo and one minute of work with both and keeps the client's logs.
 
 on:
   push:
@@ -9,6 +9,8 @@ on:
 
 env:
   ISPC_VERSION: "1.32.0"
+  MASTER: 37bbab72a4c23d029e3af80f0bfbcf401cd60290
+  PR61: 50ddea72363ba15ab497d9c0054f54c594e96881
 
 jobs:
   linux:
@@ -29,6 +31,8 @@ jobs:
           - { os: ubuntu-22.04-arm, target: linux-arm64 }
     steps:
     - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
     - name: Install packages
       run: |
         sudo apt-get update
@@ -41,27 +45,33 @@ jobs:
         wget -q https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz
         tar xzf ispc-v${ISPC_VERSION}-linux.tar.gz -C /tmp
         sudo install /tmp/ispc-v${ISPC_VERSION}-linux/bin/ispc /usr/bin/
-    - name: Build
+    - name: Build both
       env:
         SHELL: /bin/sh
       run: |
-        if [ "${{ matrix.target }}" = linux-x86 ]
-        then
-          setarch i686 ./configure linux-x86
-          make -j4 LDFLAGS=-m32
-        else
-          ./configure ${{ matrix.target }}
-          make -j4
-        fi
-    - name: Run
+        git worktree add ../before "$MASTER"
+        for d in ../before "$PWD"
+        do
+          cd "$d"
+          if [ "${{ matrix.target }}" = linux-x86 ]
+          then
+            setarch i686 ./configure linux-x86
+            make -j4 LDFLAGS=-m32
+          else
+            ./configure ${{ matrix.target }}
+            make -j4
+          fi
+        done
+    - name: Run both
       run: |
         lscpu | grep "Model name" || true
-        printf '[logging]\nlog-file=dnetc.log\nlog-file-type=no limit\n[parameters]\nid=test@example.com\n' > dnetc.ini
-        ./dnetc -cpuinfo > /dev/null
-        timeout -s INT 150 ./dnetc -numcpu 1 -h 0:01 < /dev/null > /dev/null || true
-        echo "===== dnetc.log"
-        cat dnetc.log
-        grep -q "processor type detection" dnetc.log
+        sh ci-run.sh before ../before/dnetc
+        sh ci-run.sh after ./dnetc
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.target }}-${{ matrix.os }}
+        path: logs/*/dnetc.log
 
   macos:
     name: ${{ matrix.target }} on ${{ matrix.os }}
@@ -77,6 +87,8 @@ jobs:
           - { os: macos-15-intel, target: macosx-amd64 }
     steps:
     - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
     - name: Install packages
       if: matrix.target == 'macosx-amd64'
       run: |
@@ -84,21 +96,27 @@ jobs:
         curl -sSL https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-macOS.x86_64.tar.gz | tar xz -C /tmp
         sudo install "$(find /tmp/ispc-v${ISPC_VERSION}* -type f -name ispc | head -1)" /usr/local/bin/ispc
         ispc --version
-    - name: Build
+    - name: Build both
       env:
         SHELL: /bin/sh
       run: |
-        ./configure ${{ matrix.target }}
-        make -j4
-    - name: Run
+        git worktree add ../before "$MASTER"
+        for d in ../before "$PWD"
+        do
+          cd "$d"
+          ./configure ${{ matrix.target }}
+          make -j4
+        done
+    - name: Run both
       run: |
         echo "Model name: $(sysctl -n machdep.cpu.brand_string)"
-        printf '[logging]\nlog-file=dnetc.log\nlog-file-type=no limit\n[parameters]\nid=test@example.com\n' > dnetc.ini
-        ./dnetc -cpuinfo > /dev/null
-        ./dnetc -numcpu 1 -h 0:01 < /dev/null > /dev/null || true
-        echo "===== dnetc.log"
-        cat dnetc.log
-        grep -q "processor type detection" dnetc.log
+        sh ci-run.sh before ../before/dnetc
+        sh ci-run.sh after ./dnetc
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.target }}-${{ matrix.os }}
+        path: logs/*/dnetc.log
 
   windows:
     name: ${{ matrix.arch }} on ${{ matrix.os }}
@@ -117,12 +135,17 @@ jobs:
     - uses: actions/checkout@v4
       with:
         fetch-depth: 0
-    - name: Add PR 61 (the Windows ARM64 target is not in master)
-      if: matrix.arch == 'ARM64'
+    - name: Source of master, and PR 61 in both for ARM64 (that target is not in master)
       shell: bash
       run: |
-        git fetch https://github.com/dcti/dnetc-client-base.git pull/61/head
-        git -c user.name=ci -c user.email=ci@example.com merge --no-edit FETCH_HEAD
+        git worktree add ../before "$MASTER"
+        if [ "${{ matrix.arch }}" = ARM64 ]
+        then
+          for d in ../before "$PWD"
+          do
+            ( cd "$d" && git -c user.name=ci -c user.email=ci@example.com merge -q --no-edit "$PR61" )
+          done
+        fi
     - name: Install YASM and NASM
       if: matrix.arch != 'ARM64'
       shell: pwsh
@@ -145,22 +168,37 @@ jobs:
         for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
         call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.vcvars }} || exit /b 1
         set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
-        if not exist output mkdir output
-        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=${{ matrix.arch }}
-        if not exist dnetc.exe exit /b 1
-    - name: Run
+        for %%d in (..\before .) do (
+          pushd %%d
+          if not exist output mkdir output
+          nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=${{ matrix.arch }}
+          if not exist dnetc.exe exit /b 1
+          popd
+        )
+    - name: Run both
       shell: pwsh
       run: |
         "Model name: " + (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
-        "[logging]`r`nlog-file=dnetc.log`r`nlog-file-type=no limit`r`n[parameters]`r`nid=test@example.com`r`n" | Out-File -Encoding ascii dnetc.ini
-        $c = Start-Process -FilePath .\dnetc.exe -ArgumentList "-cpuinfo" -PassThru
-        if (-not $c.WaitForExit(30000)) { $c.Kill() }
-        $p = Start-Process -FilePath .\dnetc.exe -ArgumentList "-numcpu 1 -h 0:01" -PassThru
-        if (-not $p.WaitForExit(150000)) { $p.Kill() }
-        "===== dnetc.log"
-        Get-Content dnetc.log
-        if (-not (Select-String -Quiet "processor type detection" dnetc.log)) { exit 1 }
+        foreach ($d in "before", "after") {
+          New-Item -ItemType Directory -Force "logs\$d" | Out-Null
+          if ($d -eq "before") { Copy-Item ..\before\dnetc.exe "logs\$d\" } else { Copy-Item dnetc.exe "logs\$d\" }
+          Push-Location "logs\$d"
+          "[logging]`r`nlog-file=dnetc.log`r`nlog-file-type=no limit`r`n" | Out-File -Encoding ascii dnetc.ini
+          foreach ($a in "-cpuinfo", "-numcpu 1 -h 0:01") {
+            $p = Start-Process -FilePath .\dnetc.exe -ArgumentList $a -PassThru
+            if (-not $p.WaitForExit(200000)) { "stopped: $a"; $p.Kill() }
+          }
+          "===== $d"
+          Get-Content dnetc.log
+          if (-not (Select-String -Quiet "processor type detection" dnetc.log)) { exit 1 }
+          Pop-Location
+        }
         exit 0
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: windows-${{ matrix.arch }}-${{ matrix.os }}
+        path: logs/*/dnetc.log
 
   bsd:
     name: ${{ matrix.target }} (VM on ubuntu-latest)
@@ -185,6 +223,8 @@ jobs:
             setup: sudo pkg_add -I gmake yasm nasm gcc%11 g++%11 && sudo ln -sf /usr/local/bin/egcc /usr/local/bin/gcc
     steps:
     - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
     - name: Build the ISPC object on the host (there is no ispc for these systems)
       run: |
         lscpu | grep "Model name" || true
@@ -193,6 +233,12 @@ jobs:
         /tmp/ispc-v${ISPC_VERSION}-linux/bin/ispc --pic --wno-perf --target=avx512skx-x16 --target-os=freebsd \
           rc5-72/ispc/r72-ks-spmd-ispc.ispc -o ci-ispc-prebuilt.o
         printf '#!/bin/sh\n# stands in for ispc inside the VM: copy the object built on the host\nwhile [ $# -gt 0 ]; do [ "$1" = "-o" ] && out=$2; shift; done\ncp ci-ispc-prebuilt.o "$out"\n' > ci-ispc.sh
+    - name: Source of master
+      run: |
+        mkdir before-tree
+        git archive "$MASTER" | tar x -C before-tree
+        mkdir -p before-tree/output
+        cp ci-ispc-prebuilt.o ci-ispc.sh before-tree/
     - name: Start VM
       # cross-platform-actions/action v1.8.0
       uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
@@ -202,19 +248,25 @@ jobs:
         version: ${{ matrix.version }}
         memory: 4G
         cpu_count: 4
-    - name: Build and run
+    - name: Build and run both
       shell: cpa.sh {0}
       run: |
         uname -a
         ${{ matrix.setup }}
-        SHELL=/bin/sh ./configure ${{ matrix.target }}
-        gmake -j4 ISPC="sh ./ci-ispc.sh"
-        printf '[logging]\nlog-file=dnetc.log\nlog-file-type=no limit\n[parameters]\nid=test@example.com\n' > dnetc.ini
-        ./dnetc -cpuinfo > /dev/null
-        ./dnetc -numcpu 1 -h 0:01 < /dev/null > /dev/null || true
-        echo "===== dnetc.log"
-        cat dnetc.log
-        grep -q "processor type detection" dnetc.log
+        top=$PWD
+        for d in "$top/before-tree" "$top"
+        do
+          cd "$d"
+          SHELL=/bin/sh ./configure ${{ matrix.target }}
+          gmake -j4 ISPC="sh ./ci-ispc.sh"
+        done
+        sh ci-run.sh before before-tree/dnetc
+        sh ci-run.sh after ./dnetc
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.target }}
+        path: logs/*/dnetc.log
 
   # compiles the PowerPC and 32-bit ARM code; QEMU is not a real processor
   cross:
@@ -229,8 +281,11 @@ jobs:
           - { target: linux-arm-eabi, triplet: arm-linux-gnueabi }
           - { target: linux-ppc64,    triplet: powerpc64-linux-gnu }
           - { target: linux-s390x,    triplet: s390x-linux-gnu }
+          - { target: linux-mips64,   triplet: mips64el-linux-gnuabi64, ldflags: "-mabi=64 -static" }
     steps:
     - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
     - name: Install the cross compiler and QEMU
       run: |
         sudo apt-get update
@@ -242,19 +297,25 @@ jobs:
         done
         echo "$HOME/crossbin" >> "$GITHUB_PATH"
         echo "QEMU_LD_PREFIX=/usr/${{ matrix.triplet }}" >> "$GITHUB_ENV"
-    - name: Build
+    - name: Build both
       env:
         SHELL: /bin/sh
       run: |
-        # current g++ rejects this FILE pointer comparison, changed in this checkout only
-        sed -i "606s/fd > 0/fd != NULL/" common/triggers.cpp
-        ./configure ${{ matrix.target }}
-        make -j4 LDFLAGS=-static
-    - name: Run
+        git worktree add ../before "$MASTER"
+        for d in ../before "$PWD"
+        do
+          cd "$d"
+          # current g++ rejects this FILE pointer comparison, changed in this checkout only
+          sed -i "606s/fd > 0/fd != NULL/" common/triggers.cpp
+          ./configure ${{ matrix.target }}
+          make -j4 LDFLAGS="${{ matrix.ldflags || '-static' }}"
+        done
+    - name: Run both
       run: |
-        printf '[logging]\nlog-file=dnetc.log\nlog-file-type=no limit\n[parameters]\nid=test@example.com\n' > dnetc.ini
-        ./dnetc -cpuinfo > /dev/null
-        timeout -s INT 150 ./dnetc -numcpu 1 -h 0:01 < /dev/null > /dev/null || true
-        echo "===== dnetc.log"
-        cat dnetc.log
-        grep -q "processor type detection" dnetc.log
+        sh ci-run.sh before ../before/dnetc
+        sh ci-run.sh after ./dnetc
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.target }}-qemu
+        path: logs/*/dnetc.log

@@ -2437,6 +2437,30 @@ static inline long __GetRawProcessorID(int device, const char **cpuname)
 
 /* ---------------------------------------------------------------------- */
 
+#if (CLIENT_CPU == CPU_ARM) || (CLIENT_CPU == CPU_ARM64)
+//the maker is in the first 8 bits of the ID
+static const char *GetARMMakerName(unsigned int id)
+{
+  switch (id >> 24)
+  {
+    case 0x41: return "ARM processor";
+    case 0x42: return "Broadcom processor";
+    case 0x43: return "Cavium processor";
+    case 0x46: return "Fujitsu processor";
+    case 0x48: return "HiSilicon processor";
+    case 0x4e: return "NVIDIA processor";
+    case 0x50: return "APM processor";
+    case 0x51: return "Qualcomm processor";
+    case 0x53: return "Samsung processor";
+    case 0x56: return "Marvell processor";
+    case 0x61: return "Apple processor";
+    case 0x6d: return "Microsoft processor";
+    case 0xc0: return "Ampere processor";
+    default:   return NULL;
+  }
+}
+#endif
+
 //log the name and the ID of the processor, whichever are available
 static void LogProcessorType(const char *apd, long rawid, const char *cpuname)
 {
@@ -2453,30 +2477,8 @@ static void LogProcessorType(const char *apd, long rawid, const char *cpuname)
   #elif (CLIENT_CPU == CPU_ARM) || (CLIENT_CPU == CPU_ARM64)
   if (cpuname && strncmp(cpuname, ",\nid 0x", 7) == 0) /* only the ID */
   {
-    static const struct { unsigned int id; const char *name; } makers[] = {
-      { 0x41, "ARM processor"       },
-      { 0x42, "Broadcom processor"  },
-      { 0x43, "Cavium processor"    },
-      { 0x46, "Fujitsu processor"   },
-      { 0x48, "HiSilicon processor" },
-      { 0x4e, "NVIDIA processor"    },
-      { 0x50, "APM processor"       },
-      { 0x51, "Qualcomm processor"  },
-      { 0x53, "Samsung processor"   },
-      { 0x56, "Marvell processor"   },
-      { 0x61, "Apple processor"     },
-      { 0x6d, "Microsoft processor" },
-      { 0xc0, "Ampere processor"    }
-    };
-    unsigned int n;
-
     id = (unsigned int)strtoul(cpuname+7, NULL, 16);
-    cpuname = NULL;
-    for (n = 0; n < (sizeof(makers)/sizeof(makers[0])); n++)
-    {
-      if (makers[n].id == (id >> 24))
-        cpuname = makers[n].name;
-    }
+    cpuname = GetARMMakerName(id);
   }
   #elif (CLIENT_CPU != CPU_POWERPC) && (CLIENT_CPU != CPU_CELLBE)
   if (cpuname && *cpuname) /* the ID is only an internal number */
@@ -2592,7 +2594,7 @@ unsigned int GetProcessorFrequency(int device)
     freq = getOpenCLDeviceFreq(device);
   #elif (CLIENT_OS == OS_MACOSX)
     int mib[2] = {CTL_HW, HW_CPU_FREQ};
-    unsigned long frequency = 0; // macOS returns only 4 bytes
+    unsigned long frequency;
     size_t len = sizeof(frequency);
     if (sysctl(mib, 2, &frequency, &len, NULL, 0) == 0) {
       if (frequency != 0)
@@ -2867,8 +2869,10 @@ void GetProcessorInformationStrings( int device, const char ** scpuid, const cha
   DNETC_UNUSED_PARAM(device);
   long rawid = __GetRawProcessorID(&cpuid_s);
   #endif
-  if (rawid == -1L || rawid == -2L)
-    cpuid_s = ((rawid==-1)?("unknown"):("not available"));
+  if (rawid == -1L)
+    cpuid_s = "unknown";
+  else if (rawid == -2L)
+    cpuid_s = "not available";
   else
   {
     static char namebuf[512];
