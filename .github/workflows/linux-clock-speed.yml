@@ -1,0 +1,124 @@
+name: Linux clock speed (TEST ONLY, not for merge)
+
+# Builds master and the clock speed change on the ARM systems and runs -cpuinfo with both.
+
+on:
+  push:
+    branches: [ "ci-linux-clock-speed" ]
+
+env:
+  MASTER: 37bbab72a4c23d029e3af80f0bfbcf401cd60290
+
+jobs:
+  arm64:
+    name: linux-arm64 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-26.04-arm, ubuntu-24.04-arm, ubuntu-22.04-arm ]
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: What Linux reports
+      run: |
+        uname -a
+        lscpu
+        ls -d /sys/devices/system/cpu/cpu[0-9]*
+        cat /sys/devices/system/cpu/cpu*/cpufreq/cpuinfo_max_freq || echo "no cpuinfo_max_freq"
+    - name: Build both
+      env:
+        SHELL: /bin/sh
+      run: |
+        git worktree add ../before "$MASTER"
+        for d in ../before "$PWD"
+        do
+          cd "$d"
+          ./configure linux-arm64
+          make -j4
+        done
+    - name: Run both
+      run: |
+        sh ci-run.sh before ../before/dnetc
+        sh ci-run.sh after ./dnetc
+    - name: Run the change with made-up speeds (2000, 2000, none, 2400 MHz)
+      run: |
+        sudo mount -t tmpfs tmpfs /sys/devices/system/cpu
+        for c in 0:2000000 1:2000000 3:2400000
+        do
+          sudo mkdir -p /sys/devices/system/cpu/cpu${c%:*}/cpufreq
+          echo ${c#*:} | sudo tee /sys/devices/system/cpu/cpu${c%:*}/cpufreq/cpuinfo_max_freq
+        done
+        sudo mkdir /sys/devices/system/cpu/cpu2
+        sh ci-run.sh made-up ./dnetc
+        sudo umount /sys/devices/system/cpu
+        grep "clock speed.* 2400 MHz" logs/made-up/dnetc.log
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: linux-arm64-${{ matrix.os }}
+        path: logs/*/dnetc.log
+
+  # these run under QEMU, which shows the files of the x86 machine
+  cross:
+    name: ${{ matrix.target }} (QEMU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ linux-arm-eabi, android-arm64 ]
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: What Linux reports
+      run: cat /sys/devices/system/cpu/cpu*/cpufreq/cpuinfo_max_freq || echo "no cpuinfo_max_freq"
+    - name: Install the compiler and QEMU
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y qemu-user-static
+        if [ "${{ matrix.target }}" = android-arm64 ]
+        then
+          echo "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+        else
+          sudo apt-get install -y g++-arm-linux-gnueabi
+          mkdir -p "$HOME/crossbin"
+          for t in gcc g++ strip ar as ld
+          do
+            ln -s /usr/bin/arm-linux-gnueabi-$t "$HOME/crossbin/$t"
+          done
+          echo "$HOME/crossbin" >> "$GITHUB_PATH"
+        fi
+    - name: Build both
+      env:
+        SHELL: /bin/sh
+      run: |
+        git worktree add ../before "$MASTER"
+        for d in ../before "$PWD"
+        do
+          cd "$d"
+          if [ "${{ matrix.target }}" = android-arm64 ]
+          then
+            ./configure android-arm64
+            make -j4
+          else
+            # current g++ rejects this FILE pointer comparison, changed in this checkout only
+            sed -i "606s/fd > 0/fd != NULL/" common/triggers.cpp
+            ./configure linux-arm-eabi
+            make -j4 LDFLAGS=-static
+          fi
+        done
+    - name: Run both
+      run: |
+        sh ci-run.sh before ../before/dnetc
+        sh ci-run.sh after ./dnetc
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.target }}-qemu
+        path: |
+          logs/*/dnetc.log
+          dnetc
