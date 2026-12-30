@@ -2852,17 +2852,17 @@ void GetProcessorInformationStrings( int device, const char ** scpuid, const cha
   long rawid = __GetRawProcessorID(&cpuid_s);
   #endif
   if (rawid == -1L || rawid == -2L)
-    cpuid_s = ((rawid==-1)?("?\n\t(identification failed)"):
-              ("none\n\t(client does not support identification)"));
+    cpuid_s = ((rawid==-1)?("unknown"):("not available"));
   else
   {
     static char namebuf[512];
-    if (cpuid_s == NULL) cpuid_s = "*unknown*";
-    if (*cpuid_s =='\0') cpuid_s = "???";
+    if (cpuid_s == NULL || *cpuid_s == '\0') cpuid_s = "unknown";
   #if (CLIENT_CPU == CPU_ARM) || (CLIENT_CPU == CPU_ARM64)
     namebuf[0] = '\0';
-    if (rawid != 0) /* if rawid == 0, then cpuid_s == "%lX" */
+    if (rawid != 0) /* if rawid == 0, then cpuid_s has the ID */
       snprintf( namebuf, sizeof(namebuf), "%lX\n\tname: ", rawid );
+    else if (strncmp(cpuid_s, ",\nid 0x", 7) == 0) /* only the ID */
+      cpuid_s += 7;
     strcat( namebuf, cpuid_s ); /* always valid */
     #if (CLIENT_OS == OS_RISCOS && defined(HAVE_X86_CARD_SUPPORT))
     if (riscos_count_cpus() == 2)
@@ -2874,6 +2874,12 @@ void GetProcessorInformationStrings( int device, const char ** scpuid, const cha
     if (rawid != 0) /* if rawid == 0, then cpuid_s == "%08x" */
       sprintf( namebuf, "%08X\n\tname: ",(int)rawid);
     strcat( namebuf, cpuid_s ); /* always valid */
+    if (rawid == 0) /* not in our tables, use the CPU's own name */
+    {
+      const char *brandname = x86GetBrandName();
+      if (brandname && *brandname)
+        strcat( strcat( namebuf, "\n\tname: " ), brandname );
+    }
 
     #define ADD_FEATURE_STRING(namebuf, char_count, featurebuf) \
       if ( (char_count + strlen(featurebuf)) >= 80 ) { \
@@ -2943,15 +2949,20 @@ void GetProcessorInformationStrings( int device, const char ** scpuid, const cha
       ADD_FEATURE_STRING(namebuf, char_count, "AVX512 ");
     }
 
-  #elif (CLIENT_CPU == CPU_POWERPC) || (CLIENT_CPU == CPU_CELLBE)
-    sprintf(namebuf, "%08lX\n\tname: %s", rawid, cpuid_s );
   #else
-    sprintf(namebuf, "%ld\n\tname: %s", rawid, cpuid_s );
+    if (rawid == 0) /* a name but no ID */
+      snprintf( namebuf, sizeof(namebuf), "none\n\tname: %s", cpuid_s );
+    else
+    #if (CLIENT_CPU == CPU_POWERPC) || (CLIENT_CPU == CPU_CELLBE)
+      snprintf( namebuf, sizeof(namebuf), "%08lX\n\tname: %s", rawid, cpuid_s );
+    #else
+      snprintf( namebuf, sizeof(namebuf), "%ld\n\tname: %s", rawid, cpuid_s );
+    #endif
   #endif
     cpuid_s = ((const char *)(&namebuf[0]));
   }    
 #else    
-  cpuid_s = "none\n\t(client does not support identification)";
+  cpuid_s = "not available";
 #endif
 
   #if defined(CLIENT_SUPPORTS_SMP)
@@ -3012,9 +3023,11 @@ void DisplayProcessorInformation(void)
         LogRaw("\nDevice #%d:\n------------\n", device);
       }
 
-      LogRaw("Automatic processor identification tag: %s\n"
-        "Estimated processor clock speed (0 if unknown): %u MHz\n",
-        scpuid, clockmhz);
+      LogRaw("Automatic processor identification tag: %s\n", scpuid);
+      if (clockmhz != 0)
+        LogRaw("Estimated processor clock speed: %u MHz\n", clockmhz);
+      else
+        LogRaw("Estimated processor clock speed: unknown\n");
       if (device == 0)  /* Print this only once */
       {
         LogRaw("Number of processors detected by this client: %s\n"
