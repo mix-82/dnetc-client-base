@@ -1,0 +1,63 @@
+name: Mac clock speed (TEST ONLY, not for merge)
+
+# Builds master and the one-line fix on Intel Macs and keeps the client's log
+# of -cpuinfo, -test and -stress from each.
+
+on:
+  push:
+    branches: [ "ci-mac-clock-speed" ]
+
+env:
+  ISPC_VERSION: "1.32.0"
+  BEFORE: 37bbab72a4c23d029e3af80f0bfbcf401cd60290
+  AFTER: 06d01d06cd0aaa45363b69ba55efcd6f78b15986
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-26-intel, macos-15-intel ]
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Install packages
+      run: |
+        brew install yasm nasm
+        curl -sSL https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-macOS.x86_64.tar.gz | tar xz -C /tmp
+        sudo install "$(find /tmp/ispc-v${ISPC_VERSION}* -type f -name ispc | head -1)" /usr/local/bin/ispc
+    - name: Build both
+      env:
+        SHELL: /bin/sh
+      run: |
+        git worktree add ../before "$BEFORE"
+        git worktree add ../after "$AFTER"
+        for d in before after
+        do
+          ( cd ../$d && ./configure macosx-amd64 && make -j4 )
+        done
+    - name: Run both
+      run: |
+        sysctl -n machdep.cpu.brand_string
+        sysctl hw.cpufrequency || true
+        for d in before after
+        do
+          mkdir -p logs/$d
+          cp ../$d/dnetc logs/$d/
+          cd logs/$d
+          printf '[logging]\nlog-file=dnetc.log\nlog-file-type=no limit\n' > dnetc.ini
+          ./dnetc -cpuinfo < /dev/null
+          ./dnetc -test < /dev/null
+          ./dnetc -stress < /dev/null
+          cd ../..
+        done
+        grep "clock speed" logs/*/dnetc.log
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: logs-${{ matrix.os }}
+        path: logs/*/dnetc.log
