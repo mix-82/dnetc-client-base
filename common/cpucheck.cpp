@@ -2453,8 +2453,30 @@ static void LogProcessorType(const char *apd, long rawid, const char *cpuname)
   #elif (CLIENT_CPU == CPU_ARM) || (CLIENT_CPU == CPU_ARM64)
   if (cpuname && strncmp(cpuname, ",\nid 0x", 7) == 0) /* only the ID */
   {
+    static const struct { unsigned int id; const char *name; } makers[] = {
+      { 0x41, "ARM processor"       },
+      { 0x42, "Broadcom processor"  },
+      { 0x43, "Cavium processor"    },
+      { 0x46, "Fujitsu processor"   },
+      { 0x48, "HiSilicon processor" },
+      { 0x4e, "NVIDIA processor"    },
+      { 0x50, "APM processor"       },
+      { 0x51, "Qualcomm processor"  },
+      { 0x53, "Samsung processor"   },
+      { 0x56, "Marvell processor"   },
+      { 0x61, "Apple processor"     },
+      { 0x6d, "Microsoft processor" },
+      { 0xc0, "Ampere processor"    }
+    };
+    unsigned int n;
+
     id = (unsigned int)strtoul(cpuname+7, NULL, 16);
     cpuname = NULL;
+    for (n = 0; n < (sizeof(makers)/sizeof(makers[0])); n++)
+    {
+      if (makers[n].id == (id >> 24))
+        cpuname = makers[n].name;
+    }
   }
   #elif (CLIENT_CPU != CPU_POWERPC) && (CLIENT_CPU != CPU_CELLBE)
   if (cpuname && *cpuname) /* the ID is only an internal number */
