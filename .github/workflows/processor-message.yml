@@ -1,38 +1,208 @@
 name: Processor message (TEST ONLY, not for merge)
 
+# Builds PR 94 on every free GitHub machine, runs it for a minute on one
+# thread and prints the client's log.
+
 on:
   push:
     branches: [ "ci-processor-message" ]
 
+env:
+  ISPC_VERSION: "1.32.0"
+
 jobs:
-  run:
-    timeout-minutes: 20
+  linux:
+    name: ${{ matrix.target }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest,    target: linux-amd64 }
+          - { os: ubuntu-26.04,     target: linux-amd64 }
+          - { os: ubuntu-24.04,     target: linux-amd64 }
+          - { os: ubuntu-22.04,     target: linux-amd64 }
+          - { os: ubuntu-slim,      target: linux-amd64 }
+          - { os: ubuntu-24.04,     target: linux-x86 }
+          - { os: ubuntu-26.04-arm, target: linux-arm64 }
           - { os: ubuntu-24.04-arm, target: linux-arm64 }
-    runs-on: ${{ matrix.os }}
-
+          - { os: ubuntu-22.04-arm, target: linux-arm64 }
     steps:
     - uses: actions/checkout@v4
-    - name: Install nasm and ispc
+    - name: Install packages
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y build-essential wget
+        if [ "${{ matrix.target }}" != linux-arm64 ]; then sudo apt-get install -y yasm nasm; fi
+        if [ "${{ matrix.target }}" = linux-x86 ]; then sudo apt-get install -y gcc-multilib g++-multilib; fi
+    - name: Install ispc
       if: matrix.target == 'linux-amd64'
       run: |
-        sudo apt-get install nasm wget
-        wget -q https://github.com/ispc/ispc/releases/download/v1.32.0/ispc-v1.32.0-linux.tar.gz
-        tar xzf ispc-v1.32.0-linux.tar.gz -C /tmp
-        sudo install /tmp/ispc-v1.32.0-linux/bin/ispc /usr/bin/
+        wget -q https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz
+        tar xzf ispc-v${ISPC_VERSION}-linux.tar.gz -C /tmp
+        sudo install /tmp/ispc-v${ISPC_VERSION}-linux/bin/ispc /usr/bin/
     - name: Build
       env:
         SHELL: /bin/sh
-      run: ./configure ${{ matrix.target }} && make
+      run: |
+        if [ "${{ matrix.target }}" = linux-x86 ]
+        then
+          setarch i686 ./configure linux-x86
+          make -j4 LDFLAGS=-m32
+        else
+          ./configure ${{ matrix.target }}
+          make -j4
+        fi
     - name: Run
       run: |
-        lscpu
+        lscpu | grep "Model name"
         printf '[logging]\nlog-file=dnetc.log\nlog-file-type=no limit\n[parameters]\nid=test@example.com\n' > dnetc.ini
-        timeout -s INT 20 ./dnetc -numcpu 1 < /dev/null || true
+        timeout -s INT 150 ./dnetc -numcpu 1 -h 0:01 < /dev/null > /dev/null || true
+        echo "===== dnetc.log"
+        cat dnetc.log
+        grep -q "processor type detection" dnetc.log
+
+  macos:
+    name: ${{ matrix.target }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26,       target: macosx-arm64 }
+          - { os: macos-15,       target: macosx-arm64 }
+          - { os: macos-26-intel, target: macosx-amd64 }
+          - { os: macos-15-intel, target: macosx-amd64 }
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install packages
+      if: matrix.target == 'macosx-amd64'
+      run: brew install yasm nasm ispc
+    - name: Build
+      env:
+        SHELL: /bin/sh
+      run: |
+        ./configure ${{ matrix.target }}
+        make -j4
+    - name: Run
+      run: |
+        echo "Model name: $(sysctl -n machdep.cpu.brand_string)"
+        printf '[logging]\nlog-file=dnetc.log\nlog-file-type=no limit\n[parameters]\nid=test@example.com\n' > dnetc.ini
+        ./dnetc -numcpu 1 -h 0:01 < /dev/null > /dev/null || true
+        echo "===== dnetc.log"
+        cat dnetc.log
+        grep -q "processor type detection" dnetc.log
+
+  windows:
+    name: ${{ matrix.arch }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025,   arch: AMD64, vcvars: x64 }
+          - { os: windows-2025,   arch: x86,   vcvars: x86 }
+          - { os: windows-2022,   arch: AMD64, vcvars: x64 }
+          - { os: windows-2022,   arch: x86,   vcvars: x86 }
+          - { os: windows-11-arm, arch: ARM64, vcvars: arm64 }
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Add PR 61 (the Windows ARM64 target is not in master)
+      if: matrix.arch == 'ARM64'
+      shell: bash
+      run: |
+        git fetch https://github.com/dcti/dnetc-client-base.git pull/61/head
+        git -c user.name=ci -c user.email=ci@example.com merge --no-edit FETCH_HEAD
+    - name: Install YASM and NASM
+      if: matrix.arch != 'ARM64'
+      shell: pwsh
+      run: |
+        choco install yasm nasm -y --no-progress
+        # makefile.vc calls nasmw for one AMD64 file
+        Copy-Item "C:\Program Files\NASM\nasm.exe" "C:\Program Files\NASM\nasmw.exe"
+        "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Install ISPC
+      if: matrix.arch != 'ARM64'
+      shell: pwsh
+      run: |
+        $zip = "$env:RUNNER_TEMP\ispc.zip"
+        Invoke-WebRequest -Uri "https://github.com/ispc/ispc/releases/download/v$env:ISPC_VERSION/ispc-v$env:ISPC_VERSION-windows.zip" -OutFile $zip
+        Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+        "$env:RUNNER_TEMP\ispc-v$env:ISPC_VERSION-windows\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Build
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.vcvars }} || exit /b 1
+        set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
+        if not exist output mkdir output
+        nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=${{ matrix.arch }}
+        if not exist dnetc.exe exit /b 1
+    - name: Run
+      shell: pwsh
+      run: |
+        "Model name: " + (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+        "[logging]`r`nlog-file=dnetc.log`r`nlog-file-type=no limit`r`n[parameters]`r`nid=test@example.com`r`n" | Out-File -Encoding ascii dnetc.ini
+        $p = Start-Process -FilePath .\dnetc.exe -ArgumentList "-numcpu 1 -h 0:01" -PassThru
+        if (-not $p.WaitForExit(150000)) { $p.Kill() }
+        "===== dnetc.log"
+        Get-Content dnetc.log
+        if (-not (Select-String -Quiet "processor type detection" dnetc.log)) { exit 1 }
+        exit 0
+
+  bsd:
+    name: ${{ matrix.target }} (VM on ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: freebsd-amd64
+            os: freebsd
+            version: '14.3'
+            setup: sudo pkg install -y gmake yasm nasm gcc
+          - target: netbsd-amd64
+            os: netbsd
+            version: '10.1'
+            setup: sudo pkgin -y install gmake yasm nasm
+          - target: openbsd-amd64
+            os: openbsd
+            version: '7.7'
+            # configure asks "gcc" for its version and builds with eg++
+            setup: sudo pkg_add -I gmake yasm nasm gcc%11 g++%11 && sudo ln -sf /usr/local/bin/egcc /usr/local/bin/gcc
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build the ISPC object on the host (there is no ispc for these systems)
+      run: |
+        lscpu | grep "Model name"
+        wget -q https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz
+        tar xzf ispc-v${ISPC_VERSION}-linux.tar.gz -C /tmp
+        /tmp/ispc-v${ISPC_VERSION}-linux/bin/ispc --pic --wno-perf --target=avx512skx-x16 --target-os=freebsd \
+          rc5-72/ispc/r72-ks-spmd-ispc.ispc -o ci-ispc-prebuilt.o
+        printf '#!/bin/sh\n# stands in for ispc inside the VM: copy the object built on the host\nwhile [ $# -gt 0 ]; do [ "$1" = "-o" ] && out=$2; shift; done\ncp ci-ispc-prebuilt.o "$out"\n' > ci-ispc.sh
+    - name: Start VM
+      # cross-platform-actions/action v1.8.0
+      uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
+      with:
+        operating_system: ${{ matrix.os }}
+        architecture: x86-64
+        version: ${{ matrix.version }}
+        memory: 4G
+        cpu_count: 4
+    - name: Build and run
+      shell: cpa.sh {0}
+      run: |
+        uname -a
+        ${{ matrix.setup }}
+        SHELL=/bin/sh ./configure ${{ matrix.target }}
+        gmake -j4 ISPC="sh ./ci-ispc.sh"
+        printf '[logging]\nlog-file=dnetc.log\nlog-file-type=no limit\n[parameters]\nid=test@example.com\n' > dnetc.ini
+        ./dnetc -numcpu 1 -h 0:01 < /dev/null > /dev/null || true
         echo "===== dnetc.log"
         cat dnetc.log
         grep -q "processor type detection" dnetc.log
