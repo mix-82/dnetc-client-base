@@ -2477,7 +2477,7 @@ static const char *GetProcessorNameAndID(long rawid, const char *cpuname, unsign
   *id = x86GetDetectedType();
   if (brandname && *brandname) /* prefer the CPU's own name */
     cpuname = brandname;
-  else if (rawid == 0) /* cpuname is only the ID */
+  else if (rawid == 0 || rawid == -1L) /* cpuname is only the ID */
     cpuname = "";
   #elif (CLIENT_CPU == CPU_ARM) || (CLIENT_CPU == CPU_ARM64) || \
         (CLIENT_CPU == CPU_POWERPC) || (CLIENT_CPU == CPU_CELLBE)
@@ -2514,11 +2514,11 @@ static void LogProcessorType(const char *apd, long rawid, const char *cpuname)
   const char *name = GetProcessorNameAndID(rawid, cpuname, &id);
 
   if (*name && id != 0)
-    Log("%sfound:\n%s (ID: %08X)\n", apd, name, id);
+    Log("%sfound:\n%s (tag: %08X)\n", apd, name, id);
   else if (*name)
     Log("%sfound:\n%s\n", apd, name);
   else if (id != 0)
-    Log("%sfound:\nID: %08X\n", apd, id);
+    Log("%sfound:\ntag: %08X\n", apd, id);
   else
     Log("%sfound:\nunknown processor\n", apd);
 }
@@ -3039,11 +3039,9 @@ void DisplayProcessorInformation(void)
         LogRaw("\nDevice #%d:\n------------\n", device);
       }
 
-      LogRaw("Automatic processor identification tag: %s\n", scpuid);
-      if (clockmhz != 0)
-        LogRaw("Estimated processor clock speed: %u MHz\n", clockmhz);
-      else
-        LogRaw("Estimated processor clock speed: unknown\n");
+      LogRaw("Automatic processor identification tag: %s\n"
+        "Estimated processor clock speed (0 if unknown): %u MHz\n",
+        scpuid, clockmhz);
       if (device == 0)  /* Print this only once */
       {
         LogRaw("Number of processors detected by this client: %s\n"

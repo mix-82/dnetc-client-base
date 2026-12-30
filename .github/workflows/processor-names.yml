@@ -16,7 +16,7 @@ jobs:
   linux:
     name: ${{ matrix.target }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 14
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -76,7 +76,7 @@ jobs:
   macos:
     name: ${{ matrix.target }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -121,7 +121,7 @@ jobs:
   windows:
     name: ${{ matrix.arch }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -184,9 +184,9 @@ jobs:
           if ($d -eq "before") { Copy-Item ..\before\dnetc.exe "logs\$d\" } else { Copy-Item dnetc.exe "logs\$d\" }
           Push-Location "logs\$d"
           "[logging]`r`nlog-file=dnetc.log`r`nlog-file-type=no limit`r`n" | Out-File -Encoding ascii dnetc.ini
-          foreach ($a in "-cpuinfo", "-numcpu 1 -h 0:01") {
+          foreach ($a in "-cpuinfo", "-test", "-stress", "-numcpu 1 -h 0:01") {
             $p = Start-Process -FilePath .\dnetc.exe -ArgumentList $a -PassThru
-            if (-not $p.WaitForExit(200000)) { "stopped: $a"; $p.Kill() }
+            if (-not $p.WaitForExit(1800000)) { "stopped: $a"; $p.Kill() }
           }
           "===== $d"
           Get-Content dnetc.log
@@ -203,7 +203,7 @@ jobs:
   bsd:
     name: ${{ matrix.target }} (VM on ubuntu-latest)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -272,7 +272,7 @@ jobs:
   cross:
     name: ${{ matrix.target }} (QEMU)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
