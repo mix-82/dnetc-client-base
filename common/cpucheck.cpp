@@ -2456,44 +2456,67 @@ static const char *GetARMMakerName(unsigned int id)
     case 0x61: return "Apple processor";
     case 0x6d: return "Microsoft processor";
     case 0xc0: return "Ampere processor";
-    default:   return NULL;
+    default:   return "";
   }
 }
 #endif
 
-//log the name and the ID of the processor, whichever are available
-static void LogProcessorType(const char *apd, long rawid, const char *cpuname)
+//get the ID and the name to show to the user from what __GetRawProcessorID()
+//returned. The ID is 0 and the name is "" if there is none.
+static const char *GetProcessorNameAndID(long rawid, const char *cpuname, unsigned int *id)
 {
-  unsigned int id = (unsigned int)rawid;
-  int len = 0;
+  static char namebuf[400];
+  size_t len;
+
+  *id = 0;
+  if (cpuname == NULL)
+    cpuname = "";
 
   #if (CLIENT_CPU == CPU_X86) || (CLIENT_CPU == CPU_AMD64)
   const char *brandname = x86GetBrandName();
-  id = x86GetDetectedType();
+  *id = x86GetDetectedType();
   if (brandname && *brandname) /* prefer the CPU's own name */
     cpuname = brandname;
   else if (rawid == 0) /* cpuname is only the ID */
-    cpuname = NULL;
-  #elif (CLIENT_CPU == CPU_ARM) || (CLIENT_CPU == CPU_ARM64)
-  if (cpuname && strncmp(cpuname, ",\nid 0x", 7) == 0) /* only the ID */
-  {
-    id = (unsigned int)strtoul(cpuname+7, NULL, 16);
-    cpuname = GetARMMakerName(id);
-  }
-  #elif (CLIENT_CPU != CPU_POWERPC) && (CLIENT_CPU != CPU_CELLBE)
-  if (cpuname && *cpuname) /* the ID is only an internal number */
-    id = 0;
+    cpuname = "";
+  #elif (CLIENT_CPU == CPU_ARM) || (CLIENT_CPU == CPU_ARM64) || \
+        (CLIENT_CPU == CPU_POWERPC) || (CLIENT_CPU == CPU_CELLBE)
+  if (rawid != -1L && rawid != -2L)
+    *id = (unsigned int)rawid;
+  #else /* the ID is only an internal number */
+  DNETC_UNUSED_PARAM(rawid);
   #endif
 
-  if (cpuname)
-    len = (int)strlen(cpuname);
-  if (len > 0 && cpuname[len-1] == ' ')
-    len--;
+  strncpy( namebuf, cpuname, sizeof(namebuf) );
+  namebuf[sizeof(namebuf)-1] = '\0';
 
-  if (len > 0 && id != 0)
-    Log("%sfound:\n%.*s (ID: %08X)\n", apd, len, cpuname, id);
-  else if (len > 0)
-    Log("%sfound:\n%.*s\n", apd, len, cpuname);
+  #if (CLIENT_CPU == CPU_ARM) || (CLIENT_CPU == CPU_ARM64)
+  char *p = strstr( namebuf, ",\nid 0x" ); /* not in our table */
+  if (p)
+  {
+    *id = (unsigned int)strtoul( p+7, NULL, 16 );
+    *p = '\0';
+    if (namebuf[0] == '\0')
+      strcpy( namebuf, GetARMMakerName(*id) );
+  }
+  #endif
+
+  len = strlen( namebuf );
+  if (len > 0 && namebuf[len-1] == ' ')
+    namebuf[len-1] = '\0';
+  return namebuf;
+}
+
+//log the name and the ID of the processor, whichever are available
+static void LogProcessorType(const char *apd, long rawid, const char *cpuname)
+{
+  unsigned int id;
+  const char *name = GetProcessorNameAndID(rawid, cpuname, &id);
+
+  if (*name && id != 0)
+    Log("%sfound:\n%s (ID: %08X)\n", apd, name, id);
+  else if (*name)
+    Log("%sfound:\n%s\n", apd, name);
   else if (id != 0)
     Log("%sfound:\nID: %08X\n", apd, id);
   else
@@ -2522,16 +2545,12 @@ long GetProcessorType(int quietly, int device)
     DNETC_UNUSED_PARAM(device);
     long rawid = __GetRawProcessorID(&cpuname);
     #endif
-    if (rawid == -1L || rawid == -2L || rawid == 0) /* no ID */
-    {
-      retval = -1L;  
-      if (!quietly)
-        LogProcessorType(apd, 0, cpuname);
-    }
+    if (!quietly)
+      LogProcessorType(apd, rawid, cpuname);
+    if (rawid == -1L || rawid == -2L || rawid == 0)
+      retval = -1L;
     else 
     {
-      if (!quietly)
-        LogProcessorType(apd, rawid, cpuname);
       retval = rawid; /* let selcore figure things out */
 
       /* simply too many core<->cpu combinations */
@@ -2869,37 +2888,23 @@ void GetProcessorInformationStrings( int device, const char ** scpuid, const cha
   DNETC_UNUSED_PARAM(device);
   long rawid = __GetRawProcessorID(&cpuid_s);
   #endif
-  if (rawid == -1L)
-    cpuid_s = "unknown";
-  else if (rawid == -2L)
-    cpuid_s = "not available";
-  else
   {
     static char namebuf[512];
-    if (cpuid_s == NULL || *cpuid_s == '\0') cpuid_s = "unknown";
-  #if (CLIENT_CPU == CPU_ARM) || (CLIENT_CPU == CPU_ARM64)
-    namebuf[0] = '\0';
-    if (rawid != 0) /* if rawid == 0, then cpuid_s has the ID */
-      snprintf( namebuf, sizeof(namebuf), "%lX\n\tname: ", rawid );
-    else if (strncmp(cpuid_s, ",\nid 0x", 7) == 0) /* only the ID */
-      cpuid_s += 7;
-    strcat( namebuf, cpuid_s ); /* always valid */
-    #if (CLIENT_OS == OS_RISCOS && defined(HAVE_X86_CARD_SUPPORT))
+    unsigned int id;
+    const char *name = GetProcessorNameAndID(rawid, cpuid_s, &id);
+
+    if (*name == '\0')
+      name = "unknown";
+    if (id != 0)
+      snprintf( namebuf, sizeof(namebuf), "%08X\n\tname: %s", id, name );
+    else
+      snprintf( namebuf, sizeof(namebuf), "none\n\tname: %s", name );
+
+  #if (CLIENT_OS == OS_RISCOS && defined(HAVE_X86_CARD_SUPPORT))
     if (riscos_count_cpus() == 2)
       strcat(strcat(namebuf,"\n\t+ "),riscos_x86_determine_name());
-    #endif
   #elif (CLIENT_CPU == CPU_X86) || (CLIENT_CPU == CPU_AMD64)
     long features;
-    namebuf[0] = '\0';
-    if (rawid != 0) /* if rawid == 0, then cpuid_s == "%08x" */
-      sprintf( namebuf, "%08X\n\tname: ",(int)rawid);
-    strcat( namebuf, cpuid_s ); /* always valid */
-    if (rawid == 0) /* not in our tables, use the CPU's own name */
-    {
-      const char *brandname = x86GetBrandName();
-      if (brandname && *brandname)
-        strcat( strcat( namebuf, "\n\tname: " ), brandname );
-    }
 
     #define ADD_FEATURE_STRING(namebuf, char_count, featurebuf) \
       if ( (char_count + strlen(featurebuf)) >= 80 ) { \
@@ -2969,20 +2974,11 @@ void GetProcessorInformationStrings( int device, const char ** scpuid, const cha
       ADD_FEATURE_STRING(namebuf, char_count, "AVX512 ");
     }
 
-  #else
-    if (rawid == 0) /* a name but no ID */
-      snprintf( namebuf, sizeof(namebuf), "none\n\tname: %s", cpuid_s );
-    else
-    #if (CLIENT_CPU == CPU_POWERPC) || (CLIENT_CPU == CPU_CELLBE)
-      snprintf( namebuf, sizeof(namebuf), "%08lX\n\tname: %s", rawid, cpuid_s );
-    #else
-      snprintf( namebuf, sizeof(namebuf), "%ld\n\tname: %s", rawid, cpuid_s );
-    #endif
   #endif
     cpuid_s = ((const char *)(&namebuf[0]));
   }    
 #else    
-  cpuid_s = "not available";
+  cpuid_s = "none\n\tname: unknown";
 #endif
 
   #if defined(CLIENT_SUPPORTS_SMP)
