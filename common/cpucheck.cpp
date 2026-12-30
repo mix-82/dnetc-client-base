@@ -1188,10 +1188,11 @@ long __GetRawProcessorID(const char **cpuname, int whattoret = 0 )
     vendorid   = ID_VENDOR_CODE(dettype);
     vendorname = x86GetVendorName(dettype);
 
-    detectedname = "";
+    sprintf( namebuf, "%08X", dettype );
+    detectedname = (const char *)&namebuf[0];
 
     if (dettype)
-      detectedtype = dettype;
+      detectedtype = 0; /* allow tag to be shown */
     else
       detectedtype = -1; /* assume not found */
     simpleid = 0xff; /* default id = unknown */
@@ -1528,11 +1529,6 @@ long __GetRawProcessorID(const char **cpuname, int whattoret = 0 )
         }
       }
     }
-
-    /* prefer the name the CPU reports about itself */
-    const char *brandname = x86GetBrandName();
-    if (*brandname)
-      detectedname = brandname;
   }
 
   if (cpuname)
@@ -1880,10 +1876,7 @@ static long __GetRawProcessorID(const char **cpuname )
           char tempbuf[sizeof(namebuf)];
           
           strncpy(tempbuf, namebuf, sizeof(tempbuf));
-          if (tempbuf[0])
-            snprintf(namebuf, sizeof(namebuf), "%s (ID: %08X)", tempbuf, (unsigned int)detectedtype);
-          else
-            snprintf(namebuf, sizeof(namebuf), "ID: %08X", (unsigned int)detectedtype);
+          snprintf(namebuf, sizeof(namebuf), "%s,\nid 0x%08x", tempbuf, detectedtype);
           detectedname = namebuf;
           detectedtype = 0;
         }
@@ -2444,6 +2437,45 @@ static inline long __GetRawProcessorID(int device, const char **cpuname)
 
 /* ---------------------------------------------------------------------- */
 
+//log the name and the ID of the processor, whichever are available
+static void LogProcessorType(const char *apd, long rawid, const char *cpuname)
+{
+  unsigned int id = (unsigned int)rawid;
+  int len = 0;
+
+  #if (CLIENT_CPU == CPU_X86) || (CLIENT_CPU == CPU_AMD64)
+  const char *brandname = x86GetBrandName();
+  id = x86GetDetectedType();
+  if (brandname && *brandname) /* prefer the CPU's own name */
+    cpuname = brandname;
+  else if (rawid == 0) /* cpuname is only the ID */
+    cpuname = NULL;
+  #elif (CLIENT_CPU == CPU_ARM) || (CLIENT_CPU == CPU_ARM64)
+  if (cpuname && strncmp(cpuname, ",\nid 0x", 7) == 0) /* only the ID */
+  {
+    id = (unsigned int)strtoul(cpuname+7, NULL, 16);
+    cpuname = NULL;
+  }
+  #elif (CLIENT_CPU != CPU_POWERPC) && (CLIENT_CPU != CPU_CELLBE)
+  if (cpuname && *cpuname) /* the ID is only an internal number */
+    id = 0;
+  #endif
+
+  if (cpuname)
+    len = (int)strlen(cpuname);
+  if (len > 0 && cpuname[len-1] == ' ')
+    len--;
+
+  if (len > 0 && id != 0)
+    Log("%sfound:\n%.*s (ID: %08X)\n", apd, len, cpuname, id);
+  else if (len > 0)
+    Log("%sfound:\n%.*s\n", apd, len, cpuname);
+  else if (id != 0)
+    Log("%sfound:\nID: %08X\n", apd, id);
+  else
+    Log("%sfound:\nunknown processor\n", apd);
+}
+
 //get (simplified) cpu ident by hardware detection
 long GetProcessorType(int quietly, int device)
 {
@@ -2476,23 +2508,12 @@ long GetProcessorType(int quietly, int device)
     {
       retval = -1L;  
       if (!quietly)
-        Log("%sfound:\n%s\n", apd, (cpuname && *cpuname) ? cpuname : "unknown processor");
+        LogProcessorType(apd, rawid, cpuname);
     }
     else 
     {
       if (!quietly)
-      {
-        if (cpuname == NULL || *cpuname == '\0')
-          Log("%sfound:\nID: %08X\n", apd, (unsigned int)rawid);
-        else
-        #if (CLIENT_CPU == CPU_X86)     || (CLIENT_CPU == CPU_AMD64) || \
-            (CLIENT_CPU == CPU_ARM)     || (CLIENT_CPU == CPU_ARM64) || \
-            (CLIENT_CPU == CPU_POWERPC) || (CLIENT_CPU == CPU_CELLBE)
-          Log("%sfound:\n%s (ID: %08X)\n", apd, cpuname, (unsigned int)rawid);
-        #else /* no meaningful ID */
-          Log("%sfound:\n%s\n", apd, cpuname);
-        #endif
-      }
+        LogProcessorType(apd, rawid, cpuname);
       retval = rawid; /* let selcore figure things out */
 
       /* simply too many core<->cpu combinations */
