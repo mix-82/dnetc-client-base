@@ -926,30 +926,19 @@ u32 x86GetFeatures(void)
 }
 
 
-void x86ShowInfos(void)
+/* The name the CPU reports about itself, "" if it has none */
+const char* x86GetBrandName(void)
 {
+  static union {
+    struct {u32 eax; u32 ebx; u32 ecx; u32 edx;} regs[3];
+    char brandname[48];
+  } brandbuffer;
+
+  brandbuffer.brandname[0] = '\0';
   if (x86getid() == -1) {         /* cpuid is available */
-    union PageInfos vendor, brand;
-    union {
-      struct {u32 eax; u32 ebx; u32 ecx; u32 edx;} regs[3];
-      char brandname[48];
-    } brandbuffer;
-    u32 maxfunc;
+    union PageInfos brand;
+    u32 maxfunc = x86cpuid(0x80000000U, &brand);
 
-    LogRaw("\nRaw processor informations :\n");
-    maxfunc = x86cpuid(0, &vendor);
-    if ((maxfunc & 0xFFFFFFF0U) == 0x500) {    /* Fix-up P5 Step-A */
-      strncpy(vendor.string, "GenuineIntel", 12);
-    }
-
-    if (maxfunc > 0) {
-      char vendorbuff[13];
-      strncpy(vendorbuff, vendor.string, 12);
-      vendorbuff[12] = '\0';
-      LogRaw(" Vendor ID : \"%s\"\n", vendorbuff);
-    }
-
-    maxfunc = x86cpuid(0x80000000U, &brand);
     if (maxfunc >= 0x80000004U) {
       int i;
       int p = 0;
@@ -971,7 +960,38 @@ void x86ShowInfos(void)
           brandbuffer.brandname[p++] = last = c;
         }
       }
-      LogRaw("  Brand ID : \"%s\"\n", brandbuffer.brandname);
+      p = (int)strlen(brandbuffer.brandname);
+      if (p > 0 && brandbuffer.brandname[p-1] == ' ')
+        brandbuffer.brandname[p-1] = '\0';
+    }
+  }
+
+  return brandbuffer.brandname;
+}
+
+
+void x86ShowInfos(void)
+{
+  if (x86getid() == -1) {         /* cpuid is available */
+    union PageInfos vendor;
+    u32 maxfunc;
+
+    LogRaw("\nRaw processor informations :\n");
+    maxfunc = x86cpuid(0, &vendor);
+    if ((maxfunc & 0xFFFFFFF0U) == 0x500) {    /* Fix-up P5 Step-A */
+      strncpy(vendor.string, "GenuineIntel", 12);
+    }
+
+    if (maxfunc > 0) {
+      char vendorbuff[13];
+      strncpy(vendorbuff, vendor.string, 12);
+      vendorbuff[12] = '\0';
+      LogRaw(" Vendor ID : \"%s\"\n", vendorbuff);
+    }
+
+    const char *brandname = x86GetBrandName();
+    if (*brandname) {
+      LogRaw("  Brand ID : \"%s\"\n", brandname);
     }
 
     x86DumpFunctions(0);

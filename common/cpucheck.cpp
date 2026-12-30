@@ -1188,11 +1188,10 @@ long __GetRawProcessorID(const char **cpuname, int whattoret = 0 )
     vendorid   = ID_VENDOR_CODE(dettype);
     vendorname = x86GetVendorName(dettype);
 
-    sprintf( namebuf, "%08X", dettype );
-    detectedname = (const char *)&namebuf[0];
+    detectedname = "";
 
     if (dettype)
-      detectedtype = 0; /* allow tag to be shown */
+      detectedtype = dettype;
     else
       detectedtype = -1; /* assume not found */
     simpleid = 0xff; /* default id = unknown */
@@ -1529,6 +1528,11 @@ long __GetRawProcessorID(const char **cpuname, int whattoret = 0 )
         }
       }
     }
+
+    /* prefer the name the CPU reports about itself */
+    const char *brandname = x86GetBrandName();
+    if (*brandname)
+      detectedname = brandname;
   }
 
   if (cpuname)
@@ -1876,7 +1880,10 @@ static long __GetRawProcessorID(const char **cpuname )
           char tempbuf[sizeof(namebuf)];
           
           strncpy(tempbuf, namebuf, sizeof(tempbuf));
-          snprintf(namebuf, sizeof(namebuf), "%s,\nid 0x%08x", tempbuf, detectedtype);
+          if (tempbuf[0])
+            snprintf(namebuf, sizeof(namebuf), "%s (ID: %08X)", tempbuf, (unsigned int)detectedtype);
+          else
+            snprintf(namebuf, sizeof(namebuf), "ID: %08X", (unsigned int)detectedtype);
           detectedname = namebuf;
           detectedtype = 0;
         }
@@ -2469,17 +2476,22 @@ long GetProcessorType(int quietly, int device)
     {
       retval = -1L;  
       if (!quietly)
-        Log("%sdid not\nrecognize the processor (tag: \"%s\")\n", apd, (cpuname?cpuname:"???") );
+        Log("%sfound:\n%s\n", apd, (cpuname && *cpuname) ? cpuname : "unknown processor");
     }
     else 
     {
       if (!quietly)
       {
         if (cpuname == NULL || *cpuname == '\0')
-          Log("%sdid not\nrecognize the processor (id: %ld)\n", apd, rawid );
+          Log("%sfound:\nID: %08X\n", apd, (unsigned int)rawid);
         else
-          Log("%sfound\na%s %s processor.\n",apd, 
-             ((strchr("aeiou8", tolower(*cpuname)))?("n"):("")), cpuname);
+        #if (CLIENT_CPU == CPU_X86)     || (CLIENT_CPU == CPU_AMD64) || \
+            (CLIENT_CPU == CPU_ARM)     || (CLIENT_CPU == CPU_ARM64) || \
+            (CLIENT_CPU == CPU_POWERPC) || (CLIENT_CPU == CPU_CELLBE)
+          Log("%sfound:\n%s (ID: %08X)\n", apd, cpuname, (unsigned int)rawid);
+        #else /* no meaningful ID */
+          Log("%sfound:\n%s\n", apd, cpuname);
+        #endif
       }
       retval = rawid; /* let selcore figure things out */
 
