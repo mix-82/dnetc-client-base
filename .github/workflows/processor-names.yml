@@ -227,6 +227,8 @@ jobs:
         include:
           - { target: linux-ppc,      triplet: powerpc-linux-gnu }
           - { target: linux-arm-eabi, triplet: arm-linux-gnueabi }
+          - { target: linux-ppc64,    triplet: powerpc64-linux-gnu }
+          - { target: linux-s390x,    triplet: s390x-linux-gnu }
     steps:
     - uses: actions/checkout@v4
     - name: Install the cross compiler and QEMU

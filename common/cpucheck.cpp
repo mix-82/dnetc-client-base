@@ -2498,17 +2498,11 @@ long GetProcessorType(int quietly, int device)
     DNETC_UNUSED_PARAM(device);
     long rawid = __GetRawProcessorID(&cpuname);
     #endif
-    if (rawid == -1L || rawid == -2L)
+    if (rawid == -1L || rawid == -2L || rawid == 0) /* no ID */
     {
       retval = -1L;  
       if (!quietly)
-        Log("%s%s.\n", apd, ((rawid == -1L)?("failed"):("is not supported")));
-    }
-    else if (rawid == 0)
-    {
-      retval = -1L;  
-      if (!quietly)
-        LogProcessorType(apd, rawid, cpuname);
+        LogProcessorType(apd, 0, cpuname);
     }
     else 
     {
@@ -2526,7 +2520,7 @@ long GetProcessorType(int quietly, int device)
   #else
   {
     if (!quietly)
-      Log("%sis not supported.\n", apd );
+      LogProcessorType(apd, 0, NULL);
   }
   #endif
   return retval;
@@ -2576,7 +2570,7 @@ unsigned int GetProcessorFrequency(int device)
     freq = getOpenCLDeviceFreq(device);
   #elif (CLIENT_OS == OS_MACOSX)
     int mib[2] = {CTL_HW, HW_CPU_FREQ};
-    unsigned long frequency = 0; // the 64-bit kernel sets only 4 bytes
+    unsigned long frequency = 0; // macOS returns only 4 bytes
     size_t len = sizeof(frequency);
     if (sysctl(mib, 2, &frequency, &len, NULL, 0) == 0) {
       if (frequency != 0)
