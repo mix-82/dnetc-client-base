@@ -1,6 +1,7 @@
 name: Linux clock speed (TEST ONLY, not for merge)
 
-# Builds master and the clock speed change on the ARM systems and runs -cpuinfo with both.
+# Builds master and the clock speed change on the ARM systems and runs -cpuinfo with both,
+# then -test and -stress with the change on the ARM64 machines.
 
 on:
   push:
@@ -8,12 +9,13 @@ on:
 
 env:
   MASTER: 37bbab72a4c23d029e3af80f0bfbcf401cd60290
+  CHANGE: 28ccaf60
 
 jobs:
   arm64:
     name: linux-arm64 on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -33,7 +35,9 @@ jobs:
         SHELL: /bin/sh
       run: |
         git worktree add ../before "$MASTER"
-        for d in ../before "$PWD"
+        git worktree add ../after "$CHANGE"
+        top=$PWD
+        for d in "$top/../before" "$top/../after"
         do
           cd "$d"
           ./configure linux-arm64
@@ -42,7 +46,7 @@ jobs:
     - name: Run both
       run: |
         sh ci-run.sh before ../before/dnetc
-        sh ci-run.sh after ./dnetc
+        sh ci-run.sh after ../after/dnetc -test -stress
     - name: Run the change with made-up speeds (2000, 2000, none, 2400 MHz)
       run: |
         sudo mount -t tmpfs tmpfs /sys/devices/system/cpu
@@ -52,7 +56,7 @@ jobs:
           echo ${c#*:} | sudo tee /sys/devices/system/cpu/cpu${c%:*}/cpufreq/cpuinfo_max_freq
         done
         sudo mkdir /sys/devices/system/cpu/cpu2
-        sh ci-run.sh made-up ./dnetc
+        sh ci-run.sh made-up ../after/dnetc
         sudo umount /sys/devices/system/cpu
         grep "clock speed.* 2400 MHz" logs/made-up/dnetc.log
     - uses: actions/upload-artifact@v4
@@ -91,13 +95,16 @@ jobs:
             ln -s /usr/bin/arm-linux-gnueabi-$t "$HOME/crossbin/$t"
           done
           echo "$HOME/crossbin" >> "$GITHUB_PATH"
+          echo "QEMU_LD_PREFIX=/usr/arm-linux-gnueabi" >> "$GITHUB_ENV"
         fi
     - name: Build both
       env:
         SHELL: /bin/sh
       run: |
         git worktree add ../before "$MASTER"
-        for d in ../before "$PWD"
+        git worktree add ../after "$CHANGE"
+        top=$PWD
+        for d in "$top/../before" "$top/../after"
         do
           cd "$d"
           if [ "${{ matrix.target }}" = android-arm64 ]
@@ -114,7 +121,8 @@ jobs:
     - name: Run both
       run: |
         sh ci-run.sh before ../before/dnetc
-        sh ci-run.sh after ./dnetc
+        sh ci-run.sh after ../after/dnetc
+        cp ../after/dnetc .
     - uses: actions/upload-artifact@v4
       if: always()
       with:
