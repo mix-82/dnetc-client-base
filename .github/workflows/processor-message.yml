@@ -1,0 +1,38 @@
+name: Processor message (TEST ONLY, not for merge)
+
+on:
+  push:
+    branches: [ "ci-processor-message" ]
+
+jobs:
+  run:
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest,    target: linux-amd64 }
+          - { os: ubuntu-24.04-arm, target: linux-arm64 }
+    runs-on: ${{ matrix.os }}
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install nasm and ispc
+      if: matrix.target == 'linux-amd64'
+      run: |
+        sudo apt-get install nasm wget
+        wget -q https://github.com/ispc/ispc/releases/download/v1.32.0/ispc-v1.32.0-linux.tar.gz
+        tar xzf ispc-v1.32.0-linux.tar.gz -C /tmp
+        sudo install /tmp/ispc-v1.32.0-linux/bin/ispc /usr/bin/
+    - name: Build
+      env:
+        SHELL: /bin/sh
+      run: ./configure ${{ matrix.target }} && make
+    - name: Run
+      run: |
+        lscpu
+        printf '[logging]\nlog-file=dnetc.log\nlog-file-type=no limit\n[parameters]\nid=test@example.com\n' > dnetc.ini
+        timeout -s INT 20 ./dnetc -numcpu 1 < /dev/null || true
+        echo "===== dnetc.log"
+        cat dnetc.log
+        grep -q "processor type detection" dnetc.log
