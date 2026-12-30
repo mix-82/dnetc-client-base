@@ -1,0 +1,69 @@
+name: Windows ARM64 processor detection (TEST ONLY, not for merge)
+
+# Builds PR 61 with and without the detection and keeps the client's log of
+# -cpuinfo, -test, -stress and a one-minute run from each.
+
+on:
+  push:
+    branches: [ "ci-win-arm64-cpu-detect" ]
+
+env:
+  MASTER: 37bbab72a4c23d029e3af80f0bfbcf401cd60290
+  PR61: 50ddea72363ba15ab497d9c0054f54c594e96881
+
+jobs:
+  test:
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Registry values
+      shell: pwsh
+      run: |
+        $n = (Get-ChildItem HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor).Count
+        "$n processors"
+        reg query HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0
+        Get-ChildItem HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor | ForEach-Object { "{0}: {1:X} {2}" -f $_.PSChildName, $_.GetValue("CP 4000"), $_.GetValue("ProcessorNameString") }
+    - name: Source trees
+      shell: bash
+      run: |
+        git worktree add ../before "$MASTER"
+        ( cd ../before && git -c user.name=ci -c user.email=ci@example.com merge -q --no-edit "$PR61" )
+        git worktree add --detach ../after HEAD
+        mkdir -p ../before/output ../after/output
+    - name: Build both
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" arm64 || exit /b 1
+        for %%d in (before after) do (
+          pushd ..\%%d
+          nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=ARM64
+          if not exist dnetc.exe exit /b 1
+          popd
+        )
+    - name: Run both
+      shell: pwsh
+      run: |
+        foreach ($d in "before", "after") {
+          New-Item -ItemType Directory -Force "logs\$d" | Out-Null
+          Copy-Item "..\$d\dnetc.exe" "logs\$d\"
+          Push-Location "logs\$d"
+          "[logging]`r`nlog-file=dnetc.log`r`nlog-file-type=no limit`r`n" | Out-File -Encoding ascii dnetc.ini
+          foreach ($a in "-cpuinfo", "-test", "-stress", "-h 0:01") {
+            $p = Start-Process -FilePath .\dnetc.exe -ArgumentList $a -PassThru
+            if (-not $p.WaitForExit(600000)) { "stopped: $a"; $p.Kill() }
+          }
+          "===== $d"
+          Get-Content dnetc.log
+          Pop-Location
+        }
+        if (-not (Select-String -Quiet "processor type detection" logs\after\dnetc.log)) { exit 1 }
+        exit 0
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: logs
+        path: logs/*/dnetc.log
