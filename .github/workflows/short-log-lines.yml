@@ -1,0 +1,97 @@
+name: Short log lines (TEST ONLY, not for merge)
+
+# Builds master and the shorter log lines on Windows, runs both with 256-unit packets
+# and keeps the client's logs and pictures of its 80x25 window.
+
+on:
+  push:
+    branches: [ "ci-short-log-lines" ]
+
+env:
+  ISPC_VERSION: "1.32.0"
+  MASTER: 37bbab72a4c23d029e3af80f0bfbcf401cd60290
+
+jobs:
+  windows:
+    name: AMD64 on windows-2025
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Source of master
+      shell: bash
+      run: git worktree add ../before "$MASTER"
+    - name: Install YASM and NASM
+      shell: pwsh
+      run: |
+        choco install yasm nasm -y --no-progress
+        # makefile.vc calls nasmw for one AMD64 file
+        Copy-Item "C:\Program Files\NASM\nasm.exe" "C:\Program Files\NASM\nasmw.exe"
+        "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Install ISPC
+      shell: pwsh
+      run: |
+        $zip = "$env:RUNNER_TEMP\ispc.zip"
+        Invoke-WebRequest -Uri "https://github.com/ispc/ispc/releases/download/v$env:ISPC_VERSION/ispc-v$env:ISPC_VERSION-windows.zip" -OutFile $zip
+        Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+        "$env:RUNNER_TEMP\ispc-v$env:ISPC_VERSION-windows\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Build
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+        call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
+        set "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
+        for %%d in (..\before .) do (
+          pushd %%d
+          if not exist output mkdir output
+          nmake -nologo -f makefile.vc PROCESSOR_ARCHITECTURE=AMD64
+          if not exist dnetc.exe exit /b 1
+          popd
+        )
+    - name: Run both
+      shell: pwsh
+      run: |
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        function Run($a, $picture) {
+          $p = Start-Process -FilePath .\dnetc.exe -ArgumentList $a -PassThru
+          if ($picture) {
+            Start-Sleep 40
+            try {
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $bmp.Save("$PWD\$picture.png")
+            } catch { "no picture: $_" }
+          }
+          if (-not $p.WaitForExit(1200000)) { "stopped: $a"; $p.Kill() }
+        }
+        "Model name: " + (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+        $tools = "$PWD\ci-tools"
+        foreach ($d in "before", "after") {
+          New-Item -ItemType Directory -Force "logs\$d" | Out-Null
+          if ($d -eq "before") { Copy-Item ..\before\dnetc.exe "logs\$d\" } else { Copy-Item dnetc.exe "logs\$d\" }
+          Push-Location "logs\$d"
+          "[logging]`r`nlog-file=dnetc.log`r`nlog-file-type=no limit`r`n" | Out-File -Encoding ascii dnetc.ini
+          foreach ($a in "-cpuinfo", "-test", "-stress") { Run $a }
+          python "$tools\mkbuffer.py" 6x256
+          Run "-runoffline -h 0:01 -numcpu 2" "1-new"
+          Run "-runoffline -h 0:01 -numcpu 2" "2-started"
+          python "$tools\nearlydone.py" buff-in.r72
+          Run "-runoffline -h 0:01 -numcpu 2" "3-almost-done"
+          python "$tools\nearlydone.py" buff-in.r72
+          Run "-runoffline -h 0:01 -numcpu 1" "4-one-cruncher"
+          "===== $d"
+          Get-Content dnetc.log
+          if (-not (Select-String -Quiet "Completed" dnetc.log)) { exit 1 }
+          Pop-Location
+        }
+        exit 0
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: windows-AMD64
+        path: |
+          logs/*/dnetc.log
+          logs/*/*.png
