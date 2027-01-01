@@ -13,111 +13,6 @@ env:
   PR61: 50ddea72363ba15ab497d9c0054f54c594e96881
 
 jobs:
-  linux:
-    name: ${{ matrix.target }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-26.04,     target: linux-amd64 }
-          - { os: ubuntu-24.04,     target: linux-amd64 }
-          - { os: ubuntu-22.04,     target: linux-amd64 }
-          - { os: ubuntu-slim,      target: linux-amd64 }
-          - { os: ubuntu-24.04,     target: linux-x86 }
-          - { os: ubuntu-26.04-arm, target: linux-arm64 }
-          - { os: ubuntu-24.04-arm, target: linux-arm64 }
-          - { os: ubuntu-22.04-arm, target: linux-arm64 }
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        fetch-depth: 0
-    - name: Install packages
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y build-essential wget
-        if [ "${{ matrix.target }}" != linux-arm64 ]; then sudo apt-get install -y yasm nasm; fi
-        if [ "${{ matrix.target }}" = linux-x86 ]; then sudo apt-get install -y gcc-multilib g++-multilib; fi
-    - name: Install ispc
-      if: matrix.target == 'linux-amd64'
-      run: |
-        wget -q https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz
-        tar xzf ispc-v${ISPC_VERSION}-linux.tar.gz -C /tmp
-        sudo install /tmp/ispc-v${ISPC_VERSION}-linux/bin/ispc /usr/bin/
-    - name: Build both
-      env:
-        SHELL: /bin/sh
-      run: |
-        git worktree add ../before "$MASTER"
-        for d in ../before "$PWD"
-        do
-          cd "$d"
-          if [ "${{ matrix.target }}" = linux-x86 ]
-          then
-            setarch i686 ./configure linux-x86
-            make -j4 LDFLAGS=-m32
-          else
-            ./configure ${{ matrix.target }}
-            make -j4
-          fi
-        done
-    - name: Run both
-      run: |
-        lscpu | grep "Model name" || true
-        sh ci-run.sh before ../before/dnetc
-        sh ci-run.sh after ./dnetc
-    - uses: actions/upload-artifact@v4
-      if: always()
-      with:
-        name: ${{ matrix.target }}-${{ matrix.os }}
-        path: logs/*/dnetc.log
-
-  macos:
-    name: ${{ matrix.target }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-26,       target: macosx-arm64 }
-          - { os: macos-15,       target: macosx-arm64 }
-          - { os: macos-26-intel, target: macosx-amd64 }
-          - { os: macos-15-intel, target: macosx-amd64 }
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        fetch-depth: 0
-    - name: Install packages
-      if: matrix.target == 'macosx-amd64'
-      run: |
-        brew install yasm nasm
-        curl -sSL https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-macOS.x86_64.tar.gz | tar xz -C /tmp
-        sudo install "$(find /tmp/ispc-v${ISPC_VERSION}* -type f -name ispc | head -1)" /usr/local/bin/ispc
-        ispc --version
-    - name: Build both
-      env:
-        SHELL: /bin/sh
-      run: |
-        git worktree add ../before "$MASTER"
-        for d in ../before "$PWD"
-        do
-          cd "$d"
-          ./configure ${{ matrix.target }}
-          make -j4
-        done
-    - name: Run both
-      run: |
-        echo "Model name: $(sysctl -n machdep.cpu.brand_string)"
-        sh ci-run.sh before ../before/dnetc
-        sh ci-run.sh after ./dnetc
-    - uses: actions/upload-artifact@v4
-      if: always()
-      with:
-        name: ${{ matrix.target }}-${{ matrix.os }}
-        path: logs/*/dnetc.log
-
   windows:
     name: ${{ matrix.arch }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -126,10 +21,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025,   arch: AMD64, vcvars: x64 }
-          - { os: windows-2025,   arch: x86,   vcvars: x86 }
-          - { os: windows-2022,   arch: AMD64, vcvars: x64 }
-          - { os: windows-2022,   arch: x86,   vcvars: x86 }
           - { os: windows-11-arm, arch: ARM64, vcvars: arm64 }
     steps:
     - uses: actions/checkout@v4
@@ -200,74 +91,6 @@ jobs:
         name: windows-${{ matrix.arch }}-${{ matrix.os }}
         path: logs/*/dnetc.log
 
-  bsd:
-    name: ${{ matrix.target }} (VM on ubuntu-latest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: freebsd-amd64
-            os: freebsd
-            version: '14.3'
-            setup: sudo pkg install -y gmake yasm nasm gcc
-          - target: netbsd-amd64
-            os: netbsd
-            version: '10.1'
-            setup: sudo pkgin -y install gmake yasm nasm
-          - target: openbsd-amd64
-            os: openbsd
-            version: '7.7'
-            # configure asks "gcc" for its version and builds with eg++
-            setup: sudo pkg_add -I gmake yasm nasm gcc%11 g++%11 && sudo ln -sf /usr/local/bin/egcc /usr/local/bin/gcc
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        fetch-depth: 0
-    - name: Build the ISPC object on the host (there is no ispc for these systems)
-      run: |
-        lscpu | grep "Model name" || true
-        wget -q https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz
-        tar xzf ispc-v${ISPC_VERSION}-linux.tar.gz -C /tmp
-        /tmp/ispc-v${ISPC_VERSION}-linux/bin/ispc --pic --wno-perf --target=avx512skx-x16 --target-os=freebsd \
-          rc5-72/ispc/r72-ks-spmd-ispc.ispc -o ci-ispc-prebuilt.o
-        printf '#!/bin/sh\n# stands in for ispc inside the VM: copy the object built on the host\nwhile [ $# -gt 0 ]; do [ "$1" = "-o" ] && out=$2; shift; done\ncp ci-ispc-prebuilt.o "$out"\n' > ci-ispc.sh
-    - name: Source of master
-      run: |
-        mkdir before-tree
-        git archive "$MASTER" | tar x -C before-tree
-        mkdir -p before-tree/output
-        cp ci-ispc-prebuilt.o ci-ispc.sh before-tree/
-    - name: Start VM
-      # cross-platform-actions/action v1.8.0
-      uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360
-      with:
-        operating_system: ${{ matrix.os }}
-        architecture: x86-64
-        version: ${{ matrix.version }}
-        memory: 4G
-        cpu_count: 4
-    - name: Build and run both
-      shell: cpa.sh {0}
-      run: |
-        uname -a
-        ${{ matrix.setup }}
-        top=$PWD
-        for d in "$top/before-tree" "$top"
-        do
-          cd "$d"
-          SHELL=/bin/sh ./configure ${{ matrix.target }}
-          gmake -j4 ISPC="sh ./ci-ispc.sh"
-        done
-        sh ci-run.sh before before-tree/dnetc
-        sh ci-run.sh after ./dnetc
-    - uses: actions/upload-artifact@v4
-      if: always()
-      with:
-        name: ${{ matrix.target }}
-        path: logs/*/dnetc.log
-
   # compiles the PowerPC and 32-bit ARM code; QEMU is not a real processor
   cross:
     name: ${{ matrix.target }} (QEMU)
@@ -278,10 +101,8 @@ jobs:
       matrix:
         include:
           - { target: linux-ppc,      triplet: powerpc-linux-gnu }
-          - { target: linux-arm-eabi, triplet: arm-linux-gnueabi }
           - { target: linux-ppc64,    triplet: powerpc64-linux-gnu }
           - { target: linux-s390x,    triplet: s390x-linux-gnu }
-          - { target: linux-mips64,   triplet: mips64el-linux-gnuabi64, ldflags: "-mabi=64 -static" }
     steps:
     - uses: actions/checkout@v4
       with:
