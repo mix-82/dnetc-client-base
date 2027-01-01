@@ -47,6 +47,8 @@ jobs:
       run: |
         sh ci-run.sh before ../before/dnetc
         sh ci-run.sh after ../after/dnetc -test -stress
+        cp ../before/dnetc dnetc-before
+        cp ../after/dnetc dnetc-after
     - name: Run the change with made-up speeds (2000, 2000, none, 2400 MHz)
       run: |
         sudo mount -t tmpfs tmpfs /sys/devices/system/cpu
@@ -63,7 +65,10 @@ jobs:
       if: always()
       with:
         name: linux-arm64-${{ matrix.os }}
-        path: logs/*/dnetc.log
+        path: |
+          logs/*/dnetc.log
+          dnetc-before
+          dnetc-after
 
   # these run under QEMU, which shows the files of the x86 machine
   cross:
