@@ -2519,6 +2519,10 @@ static void LogProcessorType(const char *apd, long rawid, const char *cpuname)
     Log("%sfound:\n%s\n", apd, name);
   else if (id != 0)
     Log("%sfound:\ntag: %08X\n", apd, id);
+  else if (rawid == -1L)
+    Log("%sfound:\nunknown processor (identification failed)\n", apd);
+  else if (rawid == -2L)
+    Log("%sfound:\nunknown processor (identification not supported)\n", apd);
   else
     Log("%sfound:\nunknown processor\n", apd);
 }
@@ -2563,7 +2567,7 @@ long GetProcessorType(int quietly, int device)
   #else
   {
     if (!quietly)
-      LogProcessorType(apd, 0, NULL);
+      LogProcessorType(apd, -2L, NULL);
   }
   #endif
   return retval;
@@ -2894,7 +2898,13 @@ void GetProcessorInformationStrings( int device, const char ** scpuid, const cha
     const char *name = GetProcessorNameAndID(rawid, cpuid_s, &id);
 
     if (*name == '\0')
+    {
       name = "unknown";
+      if (rawid == -1L)
+        name = "unknown (identification failed)";
+      else if (rawid == -2L)
+        name = "unknown (identification not supported)";
+    }
     if (id != 0)
       snprintf( namebuf, sizeof(namebuf), "%08X\n\tname: %s", id, name );
     else
@@ -2978,7 +2988,7 @@ void GetProcessorInformationStrings( int device, const char ** scpuid, const cha
     cpuid_s = ((const char *)(&namebuf[0]));
   }    
 #else    
-  cpuid_s = "none\n\tname: unknown";
+  cpuid_s = "none\n\tname: unknown (identification not supported)";
 #endif
 
   #if defined(CLIENT_SUPPORTS_SMP)
